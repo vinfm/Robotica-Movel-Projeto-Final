@@ -1,0 +1,99 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- Atuador frontal de succao montado diretamente no chassi (sem braco robotico) -->
+  <xacro:macro name="vacuum_gripper" params="parent">
+
+    <joint name="suction_mount_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="suction_mount_link"/>
+      <!-- x = +0.090 m (face frontal do chassi), z = 0.017 m em base_link (z_world = 0.032 m) -->
+      <origin xyz="0.090 0.0 0.017" rpy="0 0 0"/>
+    </joint>
+
+    <link name="suction_mount_link">
+      <!-- Flange frontal de fixacao no chassi -->
+      <visual>
+        <origin xyz="0.005 0.0 0.0" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.010 0.042 0.032"/>
+        </geometry>
+        <material name="chassis_grey"/>
+      </visual>
+
+      <!-- Tubo horizontal de succao -->
+      <visual>
+        <origin xyz="0.0225 0.0 0.0" rpy="0 1.57079632679 0"/>
+        <geometry>
+          <cylinder radius="0.010" length="0.045"/>
+        </geometry>
+        <material name="suction_orange"/>
+      </visual>
+
+      <!-- Ventosa frontal terminando em x_mount = +0.052 m (x_base_link = +0.142 m) -->
+      <visual>
+        <origin xyz="0.047 0.0 0.0" rpy="0 1.57079632679 0"/>
+        <geometry>
+          <cylinder radius="0.018" length="0.010"/>
+        </geometry>
+        <material name="suction_orange"/>
+      </visual>
+
+      <!-- Colisao restrita a x_base_link <= +0.142 m para nao colidir com a peca no bolso de succao -->
+      <collision>
+        <origin xyz="0.026 0.0 0.0" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.052 0.036 0.036"/>
+        </geometry>
+      </collision>
+
+      <xacro:inertial_box mass="0.05" x="0.052" y="0.042" z="0.036">
+        <origin xyz="0.026 0.0 0.0" rpy="0 0 0"/>
+      </xacro:inertial_box>
+    </link>
+
+    <!-- Link efetivo do atuador de vacuo: 2,3 cm a frente da ventosa (x_base_link = +0.165 m, z_world = 0.032 m) -->
+    <joint name="vacuum_gripper_joint" type="fixed">
+      <parent link="suction_mount_link"/>
+      <child link="vacuum_gripper_link"/>
+      <origin xyz="0.075 0.0 0.0" rpy="0 0 0"/>
+    </joint>
+
+    <link name="vacuum_gripper_link">
+      <visual>
+        <origin xyz="0.0 0.0 0.0" rpy="0 1.57079632679 0"/>
+        <geometry>
+          <cylinder radius="0.014" length="0.004"/>
+        </geometry>
+        <material name="suction_cyan"/>
+      </visual>
+
+      <inertial>
+        <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+        <mass value="0.01"/>
+        <inertia ixx="1e-6" ixy="0.0" ixz="0.0" iyy="1e-6" iyz="0.0" izz="1e-6"/>
+      </inertial>
+    </link>
+
+    <!-- Preservar a junta fixa para que o Gazebo nao funda vacuum_gripper_link em base_link -->
+    <gazebo reference="suction_mount_joint">
+      <preserveFixedJoint>true</preserveFixedJoint>
+      <disableFixedJointLumping>true</disableFixedJointLumping>
+    </gazebo>
+
+    <gazebo reference="vacuum_gripper_joint">
+      <preserveFixedJoint>true</preserveFixedJoint>
+      <disableFixedJointLumping>true</disableFixedJointLumping>
+    </gazebo>
+
+    <gazebo reference="suction_mount_link">
+      <material>Gazebo/Orange</material>
+    </gazebo>
+
+    <gazebo reference="vacuum_gripper_link">
+      <material>Gazebo/Turquoise</material>
+    </gazebo>
+
+  </xacro:macro>
+
+</robot>

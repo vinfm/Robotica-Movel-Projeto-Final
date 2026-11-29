@@ -1,0 +1,273 @@
+<?xml version="1.0"?>
+<robot name="collector_robot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:include filename="$(find collector_robot_sim)/urdf/materials.xacro"/>
+  <xacro:include filename="$(find collector_robot_sim)/urdf/inertial_macros.xacro"/>
+  <xacro:include filename="$(find collector_robot_sim)/urdf/vacuum_gripper.xacro"/>
+  <xacro:include filename="$(find collector_robot_sim)/urdf/gazebo_plugins.xacro"/>
+
+  <!-- Frame de referencia no plano do solo -->
+  <link name="base_footprint"/>
+
+  <joint name="base_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0.0 0.0 0.015" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Chassi principal do robo diferencial -->
+  <link name="base_link">
+    <!-- Corpo principal (x em [-0.180, +0.090], z_world em [0.015, 0.090]) -->
+    <visual>
+      <origin xyz="-0.045 0.0 0.0375" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.270 0.240 0.075"/>
+      </geometry>
+      <material name="chassis_grey"/>
+    </visual>
+
+    <!-- Deck superior decorativo (z_world em [0.090, 0.102]) -->
+    <visual>
+      <origin xyz="-0.045 0.0 0.081" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.220 0.200 0.012"/>
+      </geometry>
+      <material name="deck_teal"/>
+    </visual>
+
+    <collision>
+      <origin xyz="-0.045 0.0 0.0435" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.270 0.240 0.087"/>
+      </geometry>
+    </collision>
+
+    <xacro:inertial_box mass="2.0" x="0.270" y="0.240" z="0.087">
+      <origin xyz="-0.045 0.0 0.040" rpy="0 0 0"/>
+    </xacro:inertial_box>
+  </link>
+
+  <!-- Roda esquerda (z_world = 0.015 + 0.020 - 0.035 = 0.000 m) -->
+  <joint name="wheel_left_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="wheel_left_link"/>
+    <origin xyz="0.0 0.143 0.020" rpy="-1.57079632679 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <link name="wheel_left_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.035" length="0.022"/>
+      </geometry>
+      <material name="wheel_black"/>
+    </visual>
+
+    <collision>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.035" length="0.022"/>
+      </geometry>
+    </collision>
+
+    <xacro:inertial_cylinder mass="0.05" length="0.022" radius="0.035">
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+    </xacro:inertial_cylinder>
+  </link>
+
+  <!-- Roda direita (z_world = 0.015 + 0.020 - 0.035 = 0.000 m) -->
+  <joint name="wheel_right_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="wheel_right_link"/>
+    <origin xyz="0.0 -0.143 0.020" rpy="-1.57079632679 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <link name="wheel_right_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.035" length="0.022"/>
+      </geometry>
+      <material name="wheel_black"/>
+    </visual>
+
+    <collision>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.035" length="0.022"/>
+      </geometry>
+    </collision>
+
+    <xacro:inertial_cylinder mass="0.05" length="0.022" radius="0.035">
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+    </xacro:inertial_cylinder>
+  </link>
+
+  <!-- Rodizios traseiros (z_world = 0.015 - 0.003 - 0.012 = 0.000 m) -->
+  <joint name="caster_back_left_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="caster_back_left_link"/>
+    <origin xyz="-0.155 0.075 -0.003" rpy="0 0 0"/>
+  </joint>
+
+  <link name="caster_back_left_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <sphere radius="0.012"/>
+      </geometry>
+      <material name="caster_silver"/>
+    </visual>
+
+    <collision>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <sphere radius="0.012"/>
+      </geometry>
+    </collision>
+
+    <xacro:inertial_sphere mass="0.02" radius="0.012">
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+    </xacro:inertial_sphere>
+  </link>
+
+  <joint name="caster_back_right_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="caster_back_right_link"/>
+    <origin xyz="-0.155 -0.075 -0.003" rpy="0 0 0"/>
+  </joint>
+
+  <link name="caster_back_right_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <sphere radius="0.012"/>
+      </geometry>
+      <material name="caster_silver"/>
+    </visual>
+
+    <collision>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <sphere radius="0.012"/>
+      </geometry>
+    </collision>
+
+    <xacro:inertial_sphere mass="0.02" radius="0.012">
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+    </xacro:inertial_sphere>
+  </link>
+
+  <!-- Sensor IMU interno -->
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="-0.045 0.0 0.050" rpy="0 0 0"/>
+  </joint>
+
+  <link name="imu_link">
+    <xacro:inertial_box mass="0.01" x="0.02" y="0.02" z="0.01">
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+    </xacro:inertial_box>
+  </link>
+
+  <!-- Sensor LiDAR 2D (z_world = 0.155 m, acima da camera e dentro da faixa solida das paredes) -->
+  <joint name="scan_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="base_scan"/>
+    <origin xyz="-0.045 0.0 0.140" rpy="0 0 0"/>
+  </joint>
+
+  <link name="base_scan">
+    <!-- Pedestal do LiDAR -->
+    <visual>
+      <origin xyz="0.0 0.0 -0.036" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.025" length="0.038"/>
+      </geometry>
+      <material name="chassis_grey"/>
+    </visual>
+
+    <!-- Corpo do LiDAR -->
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.042" length="0.034"/>
+      </geometry>
+      <material name="lidar_black"/>
+    </visual>
+
+    <collision>
+      <origin xyz="0.0 0.0 -0.015" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.045" length="0.068"/>
+      </geometry>
+    </collision>
+
+    <xacro:inertial_cylinder mass="0.12" length="0.034" radius="0.042">
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+    </xacro:inertial_cylinder>
+  </link>
+
+  <!-- Camera RGB frontal inclinada 0.50 rad para o solo (z_world = 0.135 m) -->
+  <joint name="camera_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_link"/>
+    <origin xyz="0.065 0.0 0.120" rpy="0.0 0.50 0.0"/>
+  </joint>
+
+  <link name="camera_link">
+    <!-- Haste de suporte da camera -->
+    <visual>
+      <origin xyz="-0.015 0.0 -0.016" rpy="0 -0.50 0"/>
+      <geometry>
+        <box size="0.016 0.020 0.032"/>
+      </geometry>
+      <material name="chassis_grey"/>
+    </visual>
+
+    <!-- Modulo da camera -->
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.024 0.040 0.024"/>
+      </geometry>
+      <material name="camera_blue"/>
+    </visual>
+
+    <!-- Lente -->
+    <visual>
+      <origin xyz="0.014 0.0 0.0" rpy="0 1.57079632679 0"/>
+      <geometry>
+        <cylinder radius="0.008" length="0.008"/>
+      </geometry>
+      <material name="lidar_black"/>
+    </visual>
+
+    <collision>
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.024 0.040 0.024"/>
+      </geometry>
+    </collision>
+
+    <xacro:inertial_box mass="0.035" x="0.024" y="0.040" z="0.024">
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+    </xacro:inertial_box>
+  </link>
+
+  <!-- Frame optico padrao REP-103 (+Z para frente, +X para direita, +Y para baixo) -->
+  <joint name="camera_optical_joint" type="fixed">
+    <parent link="camera_link"/>
+    <child link="camera_optical_frame"/>
+    <origin xyz="0.0 0.0 0.0" rpy="-1.57079632679 0 -1.57079632679"/>
+  </joint>
+
+  <link name="camera_optical_frame"/>
+
+  <!-- Atuador frontal de succao (sem braco robotico) -->
+  <xacro:vacuum_gripper parent="base_link"/>
+
+</robot>
