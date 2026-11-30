@@ -1,0 +1,79 @@
+vision_node:
+  ros__parameters:
+    # Topicos de entrada, saida e estado de acoplamento
+    image_topic: "/camera/image_raw"
+    camera_info_topic: "/camera/camera_info"
+    grasping_topic: "/vacuum_gripper/grasping"
+    part_pose_topic: "/detected_part/pose"
+
+    # QoS, limitacao de taxa e watchdog (estabilidade sob carga no CycloneDDS)
+    # Com net.core.rmem_max ~208 KB, frames de ~921 KB precisam de RELIABLE + KEEP_LAST(1)
+    # na entrada e taxa limitada (debug_hz) + depth=1 nas imagens de debug/mascara.
+    image_qos_reliability: "reliable"
+    image_qos_depth: 1
+    process_rate_hz: 15.0
+    debug_publish_rate_hz: 5.0
+    frame_watchdog_timeout_sec: 3.0
+
+    # Arvore de transformacoes (TF2)
+    base_frame: "base_footprint"
+    camera_optical_frame: ""         # Vazio usa header.frame_id da camera (camera_optical_frame)
+    tf_parent_frame: "base_footprint" # Pode ser alterado para "camera_link" se desejado
+    part_frame: "part_frame"
+
+    # Publicacoes auxiliares e visualizacao
+    publish_tf: true
+    publish_debug_image: true
+    publish_mask: true
+    publish_marker: true
+
+    # Classes ativas e faixas HSV (escala OpenCV: H in [0,179], S,V in [0,255])
+    # Calibradas para os materiais SDF de collector_robot_sim sem falso positivo
+    # na storage_zone (H=104, S=109), ventosa laranja (H~15) ou disco turquesa (H~88).
+    enabled_colors: ["red", "green", "blue"]
+    hsv_red_low1: [0, 150, 55]
+    hsv_red_high1: [8, 255, 255]
+    hsv_red_low2: [172, 150, 55]
+    hsv_red_high2: [179, 255, 255]
+    hsv_green_low: [45, 150, 55]
+    hsv_green_high: [76, 255, 255]
+    hsv_blue_low: [108, 150, 55]
+    hsv_blue_high: [130, 255, 255]
+
+    # Filtragem morfologica e geometrica na imagem
+    blur_kernel_size: 3
+    morph_open_kernel: 5
+    morph_close_kernel: 5
+    min_area_px: 80.0
+    max_area_px: 120000.0
+    min_solidity: 0.65
+    min_aspect_ratio: 0.35
+    max_aspect_ratio: 2.80
+
+    # Projecao 2D -> 3D no plano medio da peca (cubos/cilindros de 5 cm -> z = 0.025 m)
+    target_plane_z: 0.025
+    min_range_m: 0.08
+    max_range_m: 2.50
+    min_physical_size_m: 0.015
+    max_physical_size_m: 0.150
+    min_max_physical_dim_m: 0.020
+
+    # Posicao nominal de vacuum_gripper_link em base_footprint (URDF)
+    gripper_x_base: 0.165
+    gripper_y_base: 0.0
+
+    # ROI de imagem inteira (nao cortar o topo: part_red_1 no spawn projeta em v ~ 25 px)
+    roi_top_ratio: 0.0
+    roi_bottom_ratio: 1.0
+    roi_left_ratio: 0.0
+    roi_right_ratio: 1.0
+
+    # Estabilizacao temporal, selecao de alvo e filtro EMA
+    # Alpha alto (0.85) minimiza atraso de fase em base_footprint durante movimento/giro,
+    # deixando a filtragem temporal principal para o filtro em odom do approach_controller.
+    min_confirm_frames: 3
+    ema_alpha: 0.85
+    hysteresis_bonus_m: 0.05
+    max_track_jump_m: 0.20
+    max_lost_sec: 0.25
+    ignore_when_grasping: true
