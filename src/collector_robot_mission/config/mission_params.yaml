@@ -1,0 +1,134 @@
+mission_controller:
+  ros__parameters:
+    # Frequência da máquina de estados global e início automático
+    control_rate_hz: 10.0
+    auto_start: true
+
+    # Frames TF2
+    map_frame: "map"
+    robot_base_frame: "base_footprint"
+    part_frame: "part_frame"
+
+    # Contratos com visão (/vision_node)
+    part_detected_topic: "/vision/part_detected"
+    part_pose_topic: "/detected_part/pose"
+    part_color_topic: "/vision/part_color"
+    detection_timeout_sec: 0.6
+
+    # Contratos com controle fino (/approach_controller) e sucção
+    approach_state_topic: "/approach_controller/state"
+    approach_set_enabled_service: "/approach_controller/set_enabled"
+    approach_release_service: "/approach_controller/release"
+    vacuum_grasping_topic: "/vacuum_gripper/grasping"
+    vacuum_switch_service: "/vacuum_gripper/switch"
+
+    # Contratos com Nav2 e base do robô
+    navigate_to_pose_action: "/navigate_to_pose"
+    cmd_vel_topic: "/cmd_vel"
+    odom_topic: "/odom"
+    scan_topic: "/scan"
+    retreat_rear_cone_half_angle_rad: 0.52
+    publish_debug_markers: true
+
+    # Waypoints de patrulha cobrindo os cômodos das 7 peças de collector_house.world
+    # Lista plana [x0, y0, yaw0, x1, y1, yaw1, ...] compatível com rclpy (ROS 2 Humble)
+    # 0: sala_central_sul (-1.10, 0.80) | 1: sala_central_norte (-1.20, 3.80)
+    # 2: sala_noroeste (-6.30, 3.20)   | 3: sala_sudoeste (-6.50, -1.80)
+    # 4: sala_nordeste (3.60, 1.20)    | 5: sala_norte_central (1.10, 3.20)
+    # 6: sala_sudeste (6.20, -4.30)
+    patrol_waypoints_flat: [
+      -1.90,  0.80,  0.0,
+      -1.95,  3.80,  0.0,
+      -5.55,  3.20,  3.141592653589793,
+      -6.50, -1.05, -1.5707963267948966,
+       3.00,  1.20,  0.0,
+       1.10,  3.95, -1.5707963267948966,
+       5.55, -4.30,  0.0
+    ]
+    patrol_waypoint_names: [
+      "sala_central_sul",
+      "sala_central_norte",
+      "sala_noroeste",
+      "sala_sudoeste",
+      "sala_nordeste",
+      "sala_norte_central",
+      "sala_sudeste"
+    ]
+
+    # Zona de armazenamento ((-4.35, 0.65), vão interno 1.20 x 1.20 m, abertura em +X)
+    # Margem de 0.25 m bloqueia recoleta em [-5.20, -3.50] x [-0.20, +1.50] mesmo com erro de AMCL
+    storage_center_x: -4.35
+    storage_center_y: 0.65
+    storage_size_x: 1.20
+    storage_size_y: 1.20
+    storage_exclusion_margin_m: 0.25
+
+    # Pré-entrada alinhada em +X (olhando em -X para o interior da baia)
+    storage_pre_entry: [-3.15, 0.65, 3.141592653589793]
+
+    # Slots variados ordenados de trás para frente (-X -> +X) para não passar sobre peças depositadas
+    storage_slots_flat: [
+      -4.38, 0.65, 3.141592653589793,
+      -4.38, 0.85, 3.141592653589793,
+      -4.38, 0.45, 3.141592653589793,
+      -4.16, 0.65, 3.141592653589793,
+      -4.16, 0.85, 3.141592653589793,
+      -4.16, 0.45, 3.141592653589793,
+      -3.94, 0.65, 3.141592653589793,
+      -3.94, 0.85, 3.141592653589793,
+      -3.94, 0.45, 3.141592653589793
+    ]
+    storage_slot_names: [
+      "slot_deep_center",
+      "slot_deep_left",
+      "slot_deep_right",
+      "slot_mid_center",
+      "slot_mid_left",
+      "slot_mid_right",
+      "slot_front_center",
+      "slot_front_left",
+      "slot_front_right"
+    ]
+    storage_fallback_slot: [-4.05, 0.65, 3.141592653589793]
+
+    # Parâmetros de patrulha e gatilho de detecção
+    waypoint_dwell_sec: 1.0
+    detection_confirm_sec: 0.15
+    max_trigger_distance_m: 1.80
+    min_trigger_x_bf_m: 0.08
+    patrol_goal_timeout_sec: 90.0
+    nav_retry_delay_sec: 1.0
+
+    # Blacklist temporária em caso de FAILED no approach_controller
+    blacklist_ttl_sec: 45.0
+    blacklist_radius_m: 0.45
+
+    # Hand-off Nav2 <-> controle fino e supervisão do CATCH
+    nav_cancel_timeout_sec: 2.5
+    stop_settle_sec: 0.25
+    stop_v_thresh: 0.02
+    stop_w_thresh: 0.05
+    approach_start_timeout_sec: 5.0
+    approach_timeout_sec: 45.0
+    catch_timeout_sec: 10.0
+    catch_verify_timeout_sec: 1.5
+
+    # Transporte e recuperação em caso de queda da peça
+    transport_goal_timeout_sec: 90.0
+    max_transport_retries: 2
+    pre_entry_skip_radius_m: 0.55
+    drop_confirm_sec: 0.40
+    drop_recovery_settle_sec: 0.40
+
+    # Liberação da peça e recuo seguro em ré na saída da baia
+    release_confirm_sec: 0.25
+    release_timeout_sec: 3.0
+    release_settle_sec: 0.35
+    retreat_speed_mps: 0.12
+    retreat_min_distance_m: 0.55
+    retreat_max_distance_m: 1.15
+    retreat_exit_clearance_m: 0.35
+    retreat_timeout_sec: 12.0
+    retreat_rear_stop_dist_m: 0.28
+    retreat_stop_sec: 0.20
+    post_storage_cooldown_sec: 0.50

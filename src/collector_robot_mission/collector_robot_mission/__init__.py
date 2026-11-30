@@ -1,0 +1,43 @@
+"""Pacote ROS 2 de orquestração global e bringup completo da missão do robô coletor."""
+
+from .mission_state_machine import (
+    ACTIVE_APPROACH_STATES,
+    APPROACH_ONLY_STATES,
+    DEFAULT_PATROL_WAYPOINTS,
+    DEFAULT_STORAGE_FALLBACK_SLOT,
+    DEFAULT_STORAGE_PRE_ENTRY,
+    DEFAULT_STORAGE_SLOTS,
+    BlacklistEntry,
+    MissionConfig,
+    MissionInput,
+    MissionOutput,
+    MissionState,
+    MissionStateMachine,
+    NavStatus,
+    PartCandidate,
+    Point2D,
+    SubPhase,
+    TemporaryBlacklist,
+    Waypoint2D,
+)
+
+__all__ = [
+    'ACTIVE_APPROACH_STATES',
+    'APPROACH_ONLY_STATES',
+    'BlacklistEntry',
+    'DEFAULT_PATROL_WAYPOINTS',
+    'DEFAULT_STORAGE_FALLBACK_SLOT',
+    'DEFAULT_STORAGE_PRE_ENTRY',
+    'DEFAULT_STORAGE_SLOTS',
+    'MissionConfig',
+    'MissionInput',
+    'MissionOutput',
+    'MissionState',
+    'MissionStateMachine',
+    'NavStatus',
+    'PartCandidate',
+    'Point2D',
+    'SubPhase',
+    'TemporaryBlacklist',
+    'Waypoint2D',
+]
