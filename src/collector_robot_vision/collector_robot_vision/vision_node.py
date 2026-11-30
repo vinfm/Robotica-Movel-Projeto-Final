@@ -10,7 +10,7 @@ import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, Image, LaserScan
 from std_msgs.msg import Bool, String
 from tf2_ros import (
     Buffer,
@@ -22,7 +22,9 @@ from visualization_msgs.msg import Marker
 
 from .geometry_projection import (
     CameraIntrinsics,
+    LidarScan2D,
     quaternion_to_rotation_matrix,
+    rotation_matrix_to_yaw,
     transform_point_to_frame,
 )
 from .part_detector import ColorHsvSpec, DetectorConfig, PartDetector, default_color_specs
@@ -47,6 +49,10 @@ class VisionNode(Node):
         self._intrinsics: Optional[CameraIntrinsics] = None
         self._info_frame_id: str = ''
         self._is_grasping: bool = False
+        self._latest_scan_msg: Optional[LaserScan] = None
+        self._latest_scan_wall_sec: Optional[float] = None
+        self._latest_scan_sim_sec: Optional[float] = None
+        self._scan_logged: bool = False
 
         self._start_wall_sec: float = time.monotonic()
         self._last_image_wall_sec: Optional[float] = None
@@ -120,6 +126,19 @@ class VisionNode(Node):
             self._grasping_callback,
             reliable_qos,
         )
+        if self._enable_lidar_obstacle_filter:
+            scan_sub_qos = QoSProfile(
+                history=HistoryPolicy.KEEP_LAST,
+                depth=1,
+                reliability=ReliabilityPolicy.BEST_EFFORT,
+                durability=DurabilityPolicy.VOLATILE,
+            )
+            self.create_subscription(
+                LaserScan,
+                self._scan_topic,
+                self._scan_callback,
+                scan_sub_qos,
+            )
 
         self._watchdog_timer = None
         if self._frame_watchdog_timeout_sec > 0.0:
@@ -137,7 +156,9 @@ class VisionNode(Node):
             f'image_qos={self._image_qos_mode.upper()}(depth={self._image_qos_depth}), '
             f'process_hz={self._process_rate_hz:.1f}, '
             f'debug_hz={self._debug_publish_rate_hz:.1f}, '
-            f'watchdog={self._frame_watchdog_timeout_sec:.1f}s'
+            f'watchdog={self._frame_watchdog_timeout_sec:.1f}s, '
+            f'lidar_filter={self._enable_lidar_obstacle_filter}'
+            f'(scan={self._scan_topic}, margin={self._lidar_obstacle_margin_m:.2f}m)'
         )
 
     def _declare_parameters(self) -> None:
@@ -163,14 +184,14 @@ class VisionNode(Node):
         self.declare_parameter('publish_marker', True)
 
         self.declare_parameter('enabled_colors', ['red', 'green', 'blue'])
-        self.declare_parameter('hsv_red_low1', [0, 150, 55])
-        self.declare_parameter('hsv_red_high1', [8, 255, 255])
-        self.declare_parameter('hsv_red_low2', [172, 150, 55])
+        self.declare_parameter('hsv_red_low1', [0, 208, 80])
+        self.declare_parameter('hsv_red_high1', [4, 255, 255])
+        self.declare_parameter('hsv_red_low2', [176, 208, 80])
         self.declare_parameter('hsv_red_high2', [179, 255, 255])
-        self.declare_parameter('hsv_green_low', [45, 150, 55])
-        self.declare_parameter('hsv_green_high', [76, 255, 255])
-        self.declare_parameter('hsv_blue_low', [108, 150, 55])
-        self.declare_parameter('hsv_blue_high', [130, 255, 255])
+        self.declare_parameter('hsv_green_low', [50, 190, 75])
+        self.declare_parameter('hsv_green_high', [74, 255, 255])
+        self.declare_parameter('hsv_blue_low', [110, 190, 75])
+        self.declare_parameter('hsv_blue_high', [126, 255, 255])
 
         self.declare_parameter('blur_kernel_size', 3)
         self.declare_parameter('morph_open_kernel', 5)
@@ -186,8 +207,16 @@ class VisionNode(Node):
         self.declare_parameter('min_range_m', 0.08)
         self.declare_parameter('max_range_m', 2.50)
         self.declare_parameter('min_physical_size_m', 0.015)
-        self.declare_parameter('max_physical_size_m', 0.150)
+        self.declare_parameter('max_physical_size_m', 0.110)
         self.declare_parameter('min_max_physical_dim_m', 0.020)
+
+        self.declare_parameter('enable_lidar_obstacle_filter', True)
+        self.declare_parameter('scan_topic', '/scan')
+        self.declare_parameter('lidar_obstacle_margin_m', 0.06)
+        self.declare_parameter('lidar_angular_window_rad', 0.06)
+        self.declare_parameter('scan_timeout_sec', 1.0)
+        self.declare_parameter('lidar_fallback_x_base', -0.045)
+        self.declare_parameter('lidar_fallback_y_base', 0.0)
 
         self.declare_parameter('gripper_x_base', 0.165)
         self.declare_parameter('gripper_y_base', 0.0)
@@ -244,6 +273,26 @@ class VisionNode(Node):
         )
         self._publish_mask = bool(self.get_parameter('publish_mask').value)
         self._publish_marker = bool(self.get_parameter('publish_marker').value)
+
+        self._enable_lidar_obstacle_filter = bool(
+            self.get_parameter('enable_lidar_obstacle_filter').value
+        )
+        self._scan_topic = str(self.get_parameter('scan_topic').value)
+        self._lidar_obstacle_margin_m = float(
+            self.get_parameter('lidar_obstacle_margin_m').value
+        )
+        self._lidar_angular_window_rad = float(
+            self.get_parameter('lidar_angular_window_rad').value
+        )
+        self._scan_timeout_sec = float(
+            self.get_parameter('scan_timeout_sec').value
+        )
+        self._lidar_fallback_x_base = float(
+            self.get_parameter('lidar_fallback_x_base').value
+        )
+        self._lidar_fallback_y_base = float(
+            self.get_parameter('lidar_fallback_y_base').value
+        )
 
         specs: Dict[str, ColorHsvSpec] = default_color_specs()
         red_low1 = self._to_hsv_tuple(list(self.get_parameter('hsv_red_low1').value))
@@ -303,6 +352,9 @@ class VisionNode(Node):
             min_max_physical_dim_m=float(
                 self.get_parameter('min_max_physical_dim_m').value
             ),
+            enable_lidar_obstacle_filter=self._enable_lidar_obstacle_filter,
+            lidar_obstacle_margin_m=self._lidar_obstacle_margin_m,
+            lidar_angular_window_rad=self._lidar_angular_window_rad,
             gripper_x_base=float(self.get_parameter('gripper_x_base').value),
             gripper_y_base=float(self.get_parameter('gripper_y_base').value),
             roi_top_ratio=float(self.get_parameter('roi_top_ratio').value),
@@ -358,6 +410,89 @@ class VisionNode(Node):
         elif new_state != self._is_grasping:
             self.get_logger().info(f'Mudanca de estado de succao: grasping={new_state}')
         self._is_grasping = new_state
+
+    def _scan_callback(self, msg: LaserScan) -> None:
+        self._latest_scan_msg = msg
+        self._latest_scan_wall_sec = time.monotonic()
+        if msg.header.stamp.sec > 0 or msg.header.stamp.nanosec > 0:
+            self._latest_scan_sim_sec = (
+                float(msg.header.stamp.sec) + float(msg.header.stamp.nanosec) * 1e-9
+            )
+        else:
+            self._latest_scan_sim_sec = None
+
+        if not self._scan_logged:
+            self.get_logger().info(
+                f'LaserScan recebido: frame_id={msg.header.frame_id}, '
+                f'raios={len(msg.ranges)}, '
+                f'angle=[{msg.angle_min:.2f}, {msg.angle_max:.2f}]'
+            )
+            self._scan_logged = True
+
+    def _get_active_lidar_scan(
+        self, obs_sec: float, wall_now: float
+    ) -> Optional[LidarScan2D]:
+        if not self._enable_lidar_obstacle_filter or self._latest_scan_msg is None:
+            return None
+
+        scan_msg = self._latest_scan_msg
+        if self._scan_timeout_sec > 0.0:
+            if (
+                self._latest_scan_sim_sec is not None
+                and obs_sec > 0.0
+                and self._latest_scan_sim_sec > 0.0
+            ):
+                age_sec = abs(obs_sec - self._latest_scan_sim_sec)
+            elif self._latest_scan_wall_sec is not None:
+                age_sec = wall_now - self._latest_scan_wall_sec
+            else:
+                return None
+
+            if age_sec > self._scan_timeout_sec:
+                self.get_logger().warn(
+                    f'LaserScan em {self._scan_topic} expirado ({age_sec:.2f}s > '
+                    f'{self._scan_timeout_sec:.2f}s); usando apenas visao neste frame.',
+                    throttle_duration_sec=5.0,
+                )
+                return None
+
+        origin_x = self._lidar_fallback_x_base
+        origin_y = self._lidar_fallback_y_base
+        yaw_base = 0.0
+        scan_frame = scan_msg.header.frame_id
+        if scan_frame:
+            try:
+                tf_msg = self._tf_buffer.lookup_transform(
+                    self._base_frame,
+                    scan_frame,
+                    rclpy.time.Time(),
+                )
+                trans = tf_msg.transform.translation
+                rot = tf_msg.transform.rotation
+                origin_x = float(trans.x)
+                origin_y = float(trans.y)
+                rot_matrix = quaternion_to_rotation_matrix(
+                    rot.x, rot.y, rot.z, rot.w
+                )
+                yaw_base = rotation_matrix_to_yaw(rot_matrix)
+            except (TransformException, ValueError) as exc:
+                self.get_logger().warn(
+                    f'TF {self._base_frame} <- {scan_frame} indisponivel ({exc}); '
+                    f'usando fallback ({origin_x:.3f}, {origin_y:.3f}).',
+                    throttle_duration_sec=5.0,
+                )
+
+        return LidarScan2D(
+            ranges=np.asarray(scan_msg.ranges, dtype=np.float32),
+            angle_min=float(scan_msg.angle_min),
+            angle_max=float(scan_msg.angle_max),
+            angle_increment=float(scan_msg.angle_increment),
+            range_min=float(scan_msg.range_min),
+            range_max=float(scan_msg.range_max),
+            origin_x_base=origin_x,
+            origin_y_base=origin_y,
+            yaw_base=yaw_base,
+        )
 
     def _watchdog_callback(self) -> None:
         now_wall = time.monotonic()
@@ -557,6 +692,7 @@ class VisionNode(Node):
 
         need_debug = debug_wanted and publish_visuals_now
         need_mask = mask_wanted and publish_visuals_now
+        lidar_scan = self._get_active_lidar_scan(obs_sec, wall_now)
 
         result = self._detector.process(
             bgr_image=bgr_image,
@@ -566,6 +702,7 @@ class VisionNode(Node):
             timestamp_sec=obs_sec,
             grasping=self._is_grasping,
             render_debug=need_debug,
+            lidar_scan=lidar_scan,
         )
 
         detected_msg = Bool()

@@ -15,9 +15,12 @@ if str(PACKAGE_ROOT) not in sys.path:
 
 from collector_robot_vision.geometry_projection import (  # noqa: E402
     CameraIntrinsics,
+    LidarScan2D,
     estimate_physical_size,
+    is_occluded_by_lidar,
     project_pixel_to_plane,
     quaternion_to_rotation_matrix,
+    rotation_matrix_to_yaw,
     transform_point_to_frame,
 )
 from collector_robot_vision.part_detector import (  # noqa: E402
@@ -538,3 +541,242 @@ def test_vision_params_yaml_contracts():
     assert params['process_rate_hz'] == pytest.approx(15.0)
     assert params['debug_publish_rate_hz'] == pytest.approx(5.0)
     assert params['frame_watchdog_timeout_sec'] == pytest.approx(3.0)
+
+    assert params['hsv_red_low1'] == [0, 208, 80]
+    assert params['hsv_red_high1'] == [4, 255, 255]
+    assert params['hsv_red_low2'] == [176, 208, 80]
+    assert params['hsv_red_high2'] == [179, 255, 255]
+    assert params['hsv_green_low'] == [50, 190, 75]
+    assert params['hsv_green_high'] == [74, 255, 255]
+    assert params['hsv_blue_low'] == [110, 190, 75]
+    assert params['hsv_blue_high'] == [126, 255, 255]
+    assert params['max_physical_size_m'] == pytest.approx(0.110)
+
+    assert params['enable_lidar_obstacle_filter'] is True
+    assert params['scan_topic'] == '/scan'
+    assert params['lidar_obstacle_margin_m'] == pytest.approx(0.06)
+    assert params['lidar_angular_window_rad'] == pytest.approx(0.06)
+    assert params['scan_timeout_sec'] == pytest.approx(1.0)
+    assert params['lidar_fallback_x_base'] == pytest.approx(-0.045)
+    assert params['lidar_fallback_y_base'] == pytest.approx(0.0)
+
+
+def _hsv_to_bgr_uint8(h: int, s: int, v: int) -> tuple:
+    pixel = np.array([[[h, s, v]]], dtype=np.uint8)
+    bgr = cv2.cvtColor(pixel, cv2.COLOR_HSV2BGR)[0, 0]
+    return (int(bgr[0]), int(bgr[1]), int(bgr[2]))
+
+
+def _synthetic_bricks_texture() -> np.ndarray:
+    """Fallback sintetico simulando Gazebo/Bricks (S entre 150 e 195)."""
+    tex = np.full((480, 640, 3), (120, 120, 125), dtype=np.uint8)
+    rng = np.random.default_rng(42)
+    for row in range(0, 480, 40):
+        offset = 0 if (row // 40) % 2 == 0 else 45
+        for col in range(-45 + offset, 640, 90):
+            sat = int(rng.integers(155, 192))
+            val = int(rng.integers(110, 175))
+            hue = int(rng.integers(0, 7))
+            bgr = _hsv_to_bgr_uint8(hue, sat, val)
+            x0 = max(0, col + 3)
+            x1 = min(640, col + 87)
+            y0 = max(0, row + 3)
+            y1 = min(480, row + 37)
+            if x1 > x0 and y1 > y0:
+                cv2.rectangle(tex, (x0, y0), (x1, y1), bgr, -1)
+    return tex
+
+
+def test_no_false_positives_on_gazebo_bricks_and_dark_green_trash_can():
+    """Garante 0 falsos positivos em Gazebo/Bricks e lixeiras verde-escuras preservando pecas."""
+    cam_origin_base, _, rot_base_from_opt = _urdf_camera_extrinsics()
+    intrinsics = _urdf_camera_intrinsics()
+    detector = PartDetector(DetectorConfig(min_confirm_frames=1))
+
+    bricks_path = Path('/usr/share/gazebo-11/media/materials/textures/bricks.png')
+    bricks_raw = (
+        cv2.imread(str(bricks_path)) if bricks_path.is_file() else _synthetic_bricks_texture()
+    )
+    assert bricks_raw is not None
+
+    for scale in (0.25, 0.5, 1.0):
+        crop_h = max(60, int(bricks_raw.shape[0] * scale))
+        crop_w = max(80, int(bricks_raw.shape[1] * scale))
+        resized = cv2.resize(bricks_raw[:crop_h, :crop_w], (intrinsics.width, intrinsics.height))
+        for shade in (0.6, 0.85, 1.0, 1.2):
+            lit = np.clip(resized.astype(np.float32) * shade, 0.0, 255.0).astype(np.uint8)
+            res = detector.process(
+                bgr_image=lit,
+                intrinsics=intrinsics,
+                cam_origin_base=cam_origin_base,
+                rot_base_from_opt=rot_base_from_opt,
+                timestamp_sec=1.0,
+                render_debug=False,
+            )
+            assert len(res.candidates) == 0, (
+                f'Falso positivo em bricks (scale={scale}, shade={shade}): '
+                f'{[(c.color, c.area_px, c.x_base) for c in res.candidates]}'
+            )
+
+    # Lixeira verde-escura (first_2015_trash_can: H~57-60, S~195-250, V~23-49)
+    trash_scene = np.full(
+        (intrinsics.height, intrinsics.width, 3), (185, 185, 185), dtype=np.uint8
+    )
+    _draw_projected_3d_box(
+        trash_scene, (0.52, 0.12, 0.025), 0.030, _hsv_to_bgr_uint8(58, 225, 45),
+        intrinsics, cam_origin_base, rot_base_from_opt,
+    )
+    _draw_projected_3d_box(
+        trash_scene, (0.45, -0.10, 0.025), 0.030, _hsv_to_bgr_uint8(59, 245, 49),
+        intrinsics, cam_origin_base, rot_base_from_opt,
+    )
+    res_trash = detector.process(
+        bgr_image=trash_scene,
+        intrinsics=intrinsics,
+        cam_origin_base=cam_origin_base,
+        rot_base_from_opt=rot_base_from_opt,
+        timestamp_sec=2.0,
+        render_debug=False,
+    )
+    assert len(res_trash.candidates) == 0
+
+    # Peca real nos limites inferiores medidos sob sombra (V=96 / 86, S=219 / 215)
+    real_scene = np.full(
+        (intrinsics.height, intrinsics.width, 3), (185, 185, 185), dtype=np.uint8
+    )
+    _draw_projected_3d_box(
+        real_scene, (0.52, 0.14, 0.025), 0.025, _hsv_to_bgr_uint8(0, 219, 96),
+        intrinsics, cam_origin_base, rot_base_from_opt,
+    )
+    _draw_projected_3d_cylinder(
+        real_scene, (0.42, -0.10, 0.025), 0.025, _hsv_to_bgr_uint8(62, 215, 86),
+        intrinsics, cam_origin_base, rot_base_from_opt,
+    )
+    _draw_projected_3d_box(
+        real_scene, (0.65, -0.02, 0.025), 0.025, _hsv_to_bgr_uint8(116, 219, 96),
+        intrinsics, cam_origin_base, rot_base_from_opt,
+    )
+    res_real = detector.process(
+        bgr_image=real_scene,
+        intrinsics=intrinsics,
+        cam_origin_base=cam_origin_base,
+        rot_base_from_opt=rot_base_from_opt,
+        timestamp_sec=3.0,
+        render_debug=False,
+    )
+    assert sorted(c.color for c in res_real.candidates) == ['blue', 'green', 'red']
+
+
+def test_lidar_obstacle_filter_rejects_wall_and_accepts_floor_part():
+    """Valida fusao Camera+LiDAR: rejeita paredes, aceita peca a frente e preserva fallback."""
+    cam_origin_base, _, rot_base_from_opt = _urdf_camera_extrinsics()
+    intrinsics = _urdf_camera_intrinsics()
+    detector = PartDetector(DetectorConfig(min_confirm_frames=1))
+
+    # Scan 360 graus [0, 2*pi) com parede vertical em x_base = 0.60 m
+    num_rays = 360
+    angle_inc = (2.0 * math.pi) / num_rays
+    ranges = np.full(num_rays, 5.0, dtype=np.float32)
+    lidar_x0 = -0.045
+    for idx in range(num_rays):
+        theta = idx * angle_inc
+        cos_t = math.cos(theta)
+        if cos_t > 0.35:
+            ranges[idx] = (0.60 - lidar_x0) / cos_t
+
+    scan = LidarScan2D(
+        ranges=ranges,
+        angle_min=0.0,
+        angle_max=2.0 * math.pi - angle_inc,
+        angle_increment=angle_inc,
+        range_min=0.12,
+        range_max=8.0,
+        origin_x_base=lidar_x0,
+        origin_y_base=0.0,
+        yaw_base=0.0,
+    )
+
+    image = np.full((intrinsics.height, intrinsics.width, 3), (185, 185, 185), dtype=np.uint8)
+    # 1. Falso positivo projetado atras da parede (y=-0.02 testa wrap-around 0/2*pi)
+    _draw_projected_3d_box(
+        image, (0.64, -0.02, 0.025), 0.025, _hsv_to_bgr_uint8(0, 240, 230),
+        intrinsics, cam_origin_base, rot_base_from_opt,
+    )
+    # 2. Falso positivo dentro da margem de 6 cm da parede (0.58 m vs 0.60 m)
+    _draw_projected_3d_box(
+        image, (0.58, 0.12, 0.025), 0.025, _hsv_to_bgr_uint8(117, 240, 230),
+        intrinsics, cam_origin_base, rot_base_from_opt,
+    )
+    # 3. Peca real no chao a frente da parede
+    _draw_projected_3d_cylinder(
+        image, (0.38, -0.04, 0.025), 0.025, _hsv_to_bgr_uint8(62, 235, 210),
+        intrinsics, cam_origin_base, rot_base_from_opt,
+    )
+
+    res_filtered = detector.process(
+        bgr_image=image,
+        intrinsics=intrinsics,
+        cam_origin_base=cam_origin_base,
+        rot_base_from_opt=rot_base_from_opt,
+        timestamp_sec=1.0,
+        render_debug=False,
+        lidar_scan=scan,
+    )
+    assert res_filtered.confirmed is True
+    assert res_filtered.lidar_rejected_count == 2
+    assert [c.color for c in res_filtered.candidates] == ['green']
+    assert abs(res_filtered.x_base - 0.38) < 0.01
+
+    # Fallback sem scan deve manter todos os candidatos visuais
+    res_no_scan = detector.process(
+        bgr_image=image,
+        intrinsics=intrinsics,
+        cam_origin_base=cam_origin_base,
+        rot_base_from_opt=rot_base_from_opt,
+        timestamp_sec=2.0,
+        render_debug=False,
+        lidar_scan=None,
+    )
+    assert res_no_scan.lidar_rejected_count == 0
+    assert sorted(c.color for c in res_no_scan.candidates) == ['blue', 'green', 'red']
+
+    # Filtro desabilitado tambem preserva todos os candidatos
+    det_disabled = PartDetector(
+        DetectorConfig(min_confirm_frames=1, enable_lidar_obstacle_filter=False)
+    )
+    res_disabled = det_disabled.process(
+        bgr_image=image,
+        intrinsics=intrinsics,
+        cam_origin_base=cam_origin_base,
+        rot_base_from_opt=rot_base_from_opt,
+        timestamp_sec=3.0,
+        render_debug=False,
+        lidar_scan=scan,
+    )
+    assert res_disabled.lidar_rejected_count == 0
+    assert sorted(c.color for c in res_disabled.candidates) == ['blue', 'green', 'red']
+
+    # Scan [-pi, +pi] com rotacao yaw_base = +pi/2 no TF
+    rot_90 = _rot_z(math.pi / 2.0)
+    assert rotation_matrix_to_yaw(rot_90) == pytest.approx(math.pi / 2.0, abs=1e-9)
+    n_sym = 361
+    inc_sym = (2.0 * math.pi) / (n_sym - 1)
+    ranges_sym = np.full(n_sym, 5.0, dtype=np.float32)
+    for idx in range(n_sym):
+        ang = -math.pi + idx * inc_sym
+        # Em frame rotacionado +pi/2, frente do robo (+X_base) fica em ang = -pi/2
+        if abs((ang - (-math.pi / 2.0) + math.pi) % (2.0 * math.pi) - math.pi) <= 0.15:
+            ranges_sym[idx] = 0.545  # 0.50 - (-0.045)
+    scan_rot = LidarScan2D(
+        ranges=ranges_sym,
+        angle_min=-math.pi,
+        angle_max=math.pi,
+        angle_increment=inc_sym,
+        range_min=0.12,
+        range_max=8.0,
+        origin_x_base=-0.045,
+        origin_y_base=0.0,
+        yaw_base=math.pi / 2.0,
+    )
+    assert is_occluded_by_lidar(0.52, 0.0, scan_rot, margin_m=0.06, angular_window_rad=0.06) is True
+    assert is_occluded_by_lidar(0.32, 0.0, scan_rot, margin_m=0.06, angular_window_rad=0.06) is False

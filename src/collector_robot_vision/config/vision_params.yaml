@@ -28,17 +28,18 @@ vision_node:
     publish_marker: true
 
     # Classes ativas e faixas HSV (escala OpenCV: H in [0,179], S,V in [0,255])
-    # Calibradas para os materiais SDF de collector_robot_sim sem falso positivo
-    # na storage_zone (H=104, S=109), ventosa laranja (H~15) ou disco turquesa (H~88).
+    # Recalibradas sobre os materiais SDF de collector_robot_sim sob iluminacao/sombra
+    # do Gazebo para eliminar falsos positivos em Gazebo/Bricks (S ~ 150-190) e
+    # lixeiras first_2015_trash_can (V ~ 23-49).
     enabled_colors: ["red", "green", "blue"]
-    hsv_red_low1: [0, 150, 55]
-    hsv_red_high1: [8, 255, 255]
-    hsv_red_low2: [172, 150, 55]
+    hsv_red_low1: [0, 208, 80]
+    hsv_red_high1: [4, 255, 255]
+    hsv_red_low2: [176, 208, 80]
     hsv_red_high2: [179, 255, 255]
-    hsv_green_low: [45, 150, 55]
-    hsv_green_high: [76, 255, 255]
-    hsv_blue_low: [108, 150, 55]
-    hsv_blue_high: [130, 255, 255]
+    hsv_green_low: [50, 190, 75]
+    hsv_green_high: [74, 255, 255]
+    hsv_blue_low: [110, 190, 75]
+    hsv_blue_high: [126, 255, 255]
 
     # Filtragem morfologica e geometrica na imagem
     blur_kernel_size: 3
@@ -55,8 +56,18 @@ vision_node:
     min_range_m: 0.08
     max_range_m: 2.50
     min_physical_size_m: 0.015
-    max_physical_size_m: 0.150
+    max_physical_size_m: 0.110
     min_max_physical_dim_m: 0.020
+
+    # Filtro geometrico por fusao Camera + LiDAR (/scan em z = 0.155 m)
+    # Rejeita projecoes que caem sobre ou atras de paredes/moveis/lixeiras no LiDAR.
+    enable_lidar_obstacle_filter: true
+    scan_topic: "/scan"
+    lidar_obstacle_margin_m: 0.06
+    lidar_angular_window_rad: 0.06
+    scan_timeout_sec: 1.0
+    lidar_fallback_x_base: -0.045
+    lidar_fallback_y_base: 0.0
 
     # Posicao nominal de vacuum_gripper_link em base_footprint (URDF)
     gripper_x_base: 0.165

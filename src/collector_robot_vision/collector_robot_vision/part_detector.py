@@ -9,7 +9,9 @@ import numpy as np
 
 from .geometry_projection import (
     CameraIntrinsics,
+    LidarScan2D,
     estimate_physical_size,
+    is_occluded_by_lidar,
     project_pixel_to_plane,
 )
 
@@ -32,21 +34,21 @@ def default_color_specs() -> Dict[str, ColorHsvSpec]:
             shape='cube',
             draw_bgr=(40, 40, 245),
             ranges=(
-                ((0, 150, 55), (8, 255, 255)),
-                ((172, 150, 55), (179, 255, 255)),
+                ((0, 208, 80), (4, 255, 255)),
+                ((176, 208, 80), (179, 255, 255)),
             ),
         ),
         'green': ColorHsvSpec(
             name='green',
             shape='cylinder',
             draw_bgr=(40, 220, 60),
-            ranges=(((45, 150, 55), (76, 255, 255)),),
+            ranges=(((50, 190, 75), (74, 255, 255)),),
         ),
         'blue': ColorHsvSpec(
             name='blue',
             shape='cube',
             draw_bgr=(245, 110, 40),
-            ranges=(((108, 150, 55), (130, 255, 255)),),
+            ranges=(((110, 190, 75), (126, 255, 255)),),
         ),
     }
 
@@ -72,8 +74,12 @@ class DetectorConfig:
     min_range_m: float = 0.08
     max_range_m: float = 2.50
     min_physical_size_m: float = 0.015
-    max_physical_size_m: float = 0.150
+    max_physical_size_m: float = 0.110
     min_max_physical_dim_m: float = 0.020
+
+    enable_lidar_obstacle_filter: bool = True
+    lidar_obstacle_margin_m: float = 0.06
+    lidar_angular_window_rad: float = 0.06
 
     gripper_x_base: float = 0.165
     gripper_y_base: float = 0.0
@@ -132,6 +138,7 @@ class DetectionResult:
     selected_candidate: Optional[PartCandidate]
     combined_mask: np.ndarray
     debug_image: Optional[np.ndarray]
+    lidar_rejected_count: int = 0
 
 
 class PartDetector:
@@ -205,12 +212,14 @@ class PartDetector:
         intrinsics: CameraIntrinsics,
         cam_origin_base: Sequence[float],
         rot_base_from_opt: np.ndarray,
-    ) -> List[PartCandidate]:
+        lidar_scan: Optional[LidarScan2D] = None,
+    ) -> Tuple[List[PartCandidate], int]:
         contours, _ = cv2.findContours(
             mask_roi, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
         )
         roi_x0, roi_y0 = roi_offset
         candidates: List[PartCandidate] = []
+        rejected_by_lidar = 0
 
         for contour in contours:
             area_px = float(cv2.contourArea(contour))
@@ -266,6 +275,20 @@ class PartDetector:
             ):
                 continue
 
+            if (
+                self.config.enable_lidar_obstacle_filter
+                and lidar_scan is not None
+                and is_occluded_by_lidar(
+                    x_base=projected.x,
+                    y_base=projected.y,
+                    scan=lidar_scan,
+                    margin_m=self.config.lidar_obstacle_margin_m,
+                    angular_window_rad=self.config.lidar_angular_window_rad,
+                )
+            ):
+                rejected_by_lidar += 1
+                continue
+
             dist_to_gripper = math.hypot(
                 projected.x - self.config.gripper_x_base,
                 projected.y - self.config.gripper_y_base,
@@ -294,7 +317,7 @@ class PartDetector:
                 )
             )
 
-        return candidates
+        return (candidates, rejected_by_lidar)
 
     def _select_target(self, candidates: List[PartCandidate]) -> Optional[PartCandidate]:
         if not candidates:
@@ -470,6 +493,7 @@ class PartDetector:
         timestamp_sec: float,
         grasping: bool = False,
         render_debug: bool = True,
+        lidar_scan: Optional[LidarScan2D] = None,
     ) -> DetectionResult:
         """Executa o pipeline completo de visao computacional sobre um frame BGR."""
         height, width = bgr_image.shape[:2]
@@ -501,6 +525,7 @@ class PartDetector:
                 selected_candidate=None,
                 combined_mask=combined_mask,
                 debug_image=debug_img,
+                lidar_rejected_count=0,
             )
 
         roi_bgr = bgr_image[y0:y1, x0:x1]
@@ -511,6 +536,7 @@ class PartDetector:
 
         candidates: List[PartCandidate] = []
         roi_combined_mask = np.zeros(hsv_roi.shape[:2], dtype=np.uint8)
+        total_lidar_rejected = 0
 
         for color_name in self.config.enabled_colors:
             spec = self.config.color_specs.get(color_name)
@@ -518,16 +544,17 @@ class PartDetector:
                 continue
             color_mask = self._build_color_mask(hsv_roi, spec)
             roi_combined_mask = cv2.bitwise_or(roi_combined_mask, color_mask)
-            candidates.extend(
-                self._extract_candidates_for_color(
-                    mask_roi=color_mask,
-                    spec=spec,
-                    roi_offset=(x0, y0),
-                    intrinsics=intrinsics,
-                    cam_origin_base=cam_origin_base,
-                    rot_base_from_opt=rot_base_from_opt,
-                )
+            color_candidates, rejected_count = self._extract_candidates_for_color(
+                mask_roi=color_mask,
+                spec=spec,
+                roi_offset=(x0, y0),
+                intrinsics=intrinsics,
+                cam_origin_base=cam_origin_base,
+                rot_base_from_opt=rot_base_from_opt,
+                lidar_scan=lidar_scan,
             )
+            candidates.extend(color_candidates)
+            total_lidar_rejected += rejected_count
 
         combined_mask[y0:y1, x0:x1] = roi_combined_mask
         selected = self._select_target(candidates)
@@ -565,4 +592,5 @@ class PartDetector:
             selected_candidate=selected,
             combined_mask=combined_mask,
             debug_image=debug_img,
+            lidar_rejected_count=total_lidar_rejected,
         )
