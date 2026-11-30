@@ -93,6 +93,8 @@ def test_required_contract_files_exist() -> None:
         PKG_DIR / 'rviz' / 'navigation.rviz',
         PKG_DIR / 'maps' / 'collector_house_map.yaml',
         PKG_DIR / 'maps' / 'collector_house_map.pgm',
+        PKG_DIR / 'maps' / 'keepout_mask.yaml',
+        PKG_DIR / 'maps' / 'keepout_mask.pgm',
         PKG_DIR / 'scripts' / 'save_map.sh',
         PKG_DIR / 'scripts' / 'auto_explore_map.py',
     ]
@@ -101,8 +103,19 @@ def test_required_contract_files_exist() -> None:
 
 
 def test_launch_files_declare_contract_arguments() -> None:
-    required_args = {'use_sim_time', 'map', 'params_file', 'rviz'}
-    for launch_name in ('slam.launch.py', 'navigation.launch.py'):
+    required_by_launch = {
+        'slam.launch.py': {'use_sim_time', 'map', 'params_file', 'rviz'},
+        'navigation.launch.py': {
+            'use_sim_time',
+            'map',
+            'params_file',
+            'rviz',
+            'use_composition',
+            'keepout_mask',
+            'use_keepout_filter',
+        },
+    }
+    for launch_name, required_args in required_by_launch.items():
         src = (PKG_DIR / 'launch' / launch_name).read_text(encoding='utf-8')
         tree = ast.parse(src)
         declared = set()
@@ -178,39 +191,70 @@ def test_nav2_frames_amcl_footprint_and_smooth_dynamics() -> None:
 
         inscribed = _inscribed_radius(poly) + padding
         circumscribed = max(math.hypot(x, y) for x, y in poly) + padding
-        # Passa com folga nas portas de 0.90 m (meia-largura 0.45 m) e gira em 1.20 m
-        assert inscribed <= 0.20, f'inscribed_radius muito grande: {inscribed:.3f}'
-        assert circumscribed <= 0.30, f'circumscribed_radius muito grande: {circumscribed:.3f}'
+        # Passa no vao mesa<->storage_zone (~0.78-0.81 m) e nas portas de 0.90 m
+        assert inscribed <= 0.175, f'inscribed_radius muito grande: {inscribed:.3f}'
+        assert circumscribed <= 0.26, f'circumscribed_radius muito grande: {circumscribed:.3f}'
 
         inf_r = float(cm['inflation_layer']['inflation_radius'])
         csf = float(cm['inflation_layer']['cost_scaling_factor'])
-        assert circumscribed < inf_r < 0.45, f'inflation_radius={inf_r} fora da faixa ideal'
-        assert 2.0 <= csf <= 3.5, f'cost_scaling_factor={csf} fora da faixa calibrada'
+        assert circumscribed < inf_r < 0.40, f'inflation_radius={inf_r} fora da faixa ideal'
+        assert 3.5 <= csf <= 6.5, f'cost_scaling_factor={csf} fora da faixa calibrada'
 
         obs_scan = cm['obstacle_layer']['scan']
         assert obs_scan['topic'] == '/scan'
         assert obs_scan['inf_is_valid'] is True
 
+        assert 'keepout_filter' in cm.get('filters', []), f'keepout_filter ausente em {cm_key}'
+        kf = cm['keepout_filter']
+        assert kf['plugin'] == 'nav2_costmap_2d::KeepoutFilter'
+        assert kf['enabled'] is True
+        assert kf['filter_info_topic'] == '/costmap_filter_info'
+
+    fms = data['filter_mask_server']['ros__parameters']
+    assert fms['frame_id'] == 'map'
+    assert fms['topic_name'] == '/keepout_filter_mask'
+    cfis = data['costmap_filter_info_server']['ros__parameters']
+    assert int(cfis['type']) == 0
+    assert cfis['filter_info_topic'] == '/costmap_filter_info'
+    assert cfis['mask_topic'] == '/keepout_filter_mask'
+    assert math.isclose(float(cfis['base']), 0.0, abs_tol=1e-6)
+    assert math.isclose(float(cfis['multiplier']), 1.0, abs_tol=1e-6)
+
     prog = data['controller_server']['ros__parameters']['progress_checker']
     assert 7.0 <= float(prog['movement_time_allowance']) <= 9.0
 
-    dwb = data['controller_server']['ros__parameters']['FollowPath']
-    assert 'ObstacleFootprint' in dwb['critics']
-    assert 'PreferForward' in dwb['critics']
-    assert float(dwb['ObstacleFootprint.scale']) >= 0.12
-    assert float(dwb['GoalAlign.scale']) <= 10.0
-    assert 0.0 < float(dwb['max_vel_x']) <= 0.25
-    assert 0.0 < float(dwb['acc_lim_x']) <= 0.60
-    assert 0.0 < float(dwb['max_vel_theta']) <= 0.80
-    assert 0.0 < float(dwb['acc_lim_theta']) <= 1.20
+    rpp = data['controller_server']['ros__parameters']['FollowPath']
+    assert (
+        rpp['plugin']
+        == 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController'
+    )
+    assert 0.0 < float(rpp['desired_linear_vel']) <= 0.22
+    assert 0.0 < float(rpp['rotate_to_heading_angular_vel']) <= 0.70
+    assert 0.0 < float(rpp['max_angular_accel']) <= 0.90
+    assert rpp['use_rotate_to_heading'] is True
+    assert rpp['allow_reversing'] is False
+    assert rpp['use_velocity_scaled_lookahead_dist'] is True
+    assert rpp['use_regulated_linear_velocity_scaling'] is True
+    assert rpp['use_cost_regulated_linear_velocity_scaling'] is True
+    assert rpp['use_collision_detection'] is True
+    local_csf = float(
+        data['local_costmap']['local_costmap']['ros__parameters']['inflation_layer'][
+            'cost_scaling_factor'
+        ]
+    )
+    assert math.isclose(float(rpp['inflation_cost_scaling_factor']), local_csf, abs_tol=1e-6)
 
     vs = data['velocity_smoother']['ros__parameters']
-    assert -0.10 <= float(vs['min_velocity'][0]) <= float(dwb['min_vel_x']) < 0.0
+    assert -0.10 <= float(vs['min_velocity'][0]) < 0.0
     assert float(vs['velocity_timeout']) <= 0.30
-    assert math.isclose(float(vs['max_velocity'][0]), float(dwb['max_vel_x']), abs_tol=1e-6)
-    assert math.isclose(float(vs['max_velocity'][2]), float(dwb['max_vel_theta']), abs_tol=1e-6)
-    assert math.isclose(float(vs['max_accel'][0]), float(dwb['acc_lim_x']), abs_tol=1e-6)
-    assert math.isclose(float(vs['max_accel'][2]), float(dwb['acc_lim_theta']), abs_tol=1e-6)
+    assert math.isclose(
+        float(vs['max_velocity'][0]), float(rpp['desired_linear_vel']), abs_tol=1e-6
+    )
+    assert float(rpp['rotate_to_heading_angular_vel']) <= float(vs['max_velocity'][2]) <= 0.70
+    assert 0.0 < float(vs['max_accel'][0]) <= 0.45
+    assert math.isclose(
+        float(vs['max_accel'][2]), float(rpp['max_angular_accel']), abs_tol=1e-6
+    )
 
 
 def test_saved_map_covers_house_doors_spawn_and_storage_zone() -> None:
@@ -240,6 +284,7 @@ def test_saved_map_covers_house_doors_spawn_and_storage_zone() -> None:
     # Pontos que precisam estar livres no mapa gerado
     free_points = [
         (-2.00, 0.80),   # spawn padrao
+        (-3.50, 1.70),   # vao perna da mesa <-> parede norte da storage_zone (~0.78-0.81 m)
         (-4.35, 0.65),   # centro da storage_zone
         (-4.38, 0.65),   # slot_deep_center
         (-4.38, 0.85),   # slot_deep_left
@@ -264,3 +309,49 @@ def test_saved_map_covers_house_doors_spawn_and_storage_zone() -> None:
     for wx, wy in free_points:
         val = pixel_at(wx, wy)
         assert val >= 250, f'Ponto livre ({wx}, {wy}) teve pixel={val} no mapa'
+
+
+def test_keepout_mask_blocks_cafe_table_bases_and_keeps_west_corridor_free() -> None:
+    map_meta = yaml.safe_load(
+        (PKG_DIR / 'maps' / 'collector_house_map.yaml').read_text(encoding='utf-8')
+    )
+    mask_meta = yaml.safe_load(
+        (PKG_DIR / 'maps' / 'keepout_mask.yaml').read_text(encoding='utf-8')
+    )
+
+    assert mask_meta['image'] == 'keepout_mask.pgm'
+    res = float(mask_meta['resolution'])
+    assert math.isclose(res, float(map_meta['resolution']), rel_tol=1e-6)
+    assert [float(v) for v in mask_meta['origin']] == [float(v) for v in map_meta['origin']]
+    ox, oy, _ = [float(v) for v in mask_meta['origin']]
+
+    mw, mh, _, _ = _read_pgm(PKG_DIR / 'maps' / map_meta['image'])
+    width, height, maxval, pixels = _read_pgm(PKG_DIR / 'maps' / mask_meta['image'])
+    assert (width, height) == (mw, mh) == (299, 210)
+    assert maxval == 255
+
+    def pixel_at(wx: float, wy: float) -> int:
+        px = int(math.floor((wx - ox) / res))
+        py_bottom = int(math.floor((wy - oy) / res))
+        py = height - 1 - py_bottom
+        assert 0 <= px < width and 0 <= py < height, f'({wx}, {wy}) fora da mascara'
+        return pixels[py * width + px]
+
+    blocked_points = [
+        (6.36, -3.19),  # coluna/base de cafe_table
+        (6.36, -2.28),  # coluna/base de cafe_table_0
+        (6.12, -3.40),  # canto SW da base solida 0.56 x 0.56 m
+        (6.36, -2.75),  # vao intransponivel de 35 cm entre as duas bases
+    ]
+    for wx, wy in blocked_points:
+        assert pixel_at(wx, wy) == 0, f'Ponto ({wx}, {wy}) deveria estar bloqueado na keepout_mask'
+
+    free_points = [
+        (5.55, -2.75),  # corredor oeste livre (1.06 m)
+        (5.55, -3.50),  # corredor oeste livre ao sul das mesas
+        (5.55, -4.30),  # waypoint sala_sudeste
+        (6.20, -4.30),  # peca part_red_3
+        (-2.00, 0.80),  # spawn padrao
+    ]
+    for wx, wy in free_points:
+        assert pixel_at(wx, wy) >= 250, f'Ponto ({wx}, {wy}) deveria estar livre na keepout_mask'

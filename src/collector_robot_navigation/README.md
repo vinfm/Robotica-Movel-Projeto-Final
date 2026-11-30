@@ -12,10 +12,11 @@ Pacote ROS 2 Humble (`ament_cmake`) responsável pelo **mapeamento 2D da arena `
   - Publicação: `/cmd_vel` (`geometry_msgs/msg/Twist`, via `velocity_smoother`)
 - **Pose inicial padrão (spawn no Gazebo)**: `(-2.0, 0.8, yaw = 0.0)`, configurada automaticamente no AMCL (`set_initial_pose: true`).
 - **Arquivos e Launch Files**:
-  - `maps/collector_house_map.yaml` e `maps/collector_house_map.pgm`
+  - `maps/collector_house_map.yaml` e `maps/collector_house_map.pgm` (mapa SLAM estático fiel ao LiDAR, usado pelo AMCL)
+  - `maps/keepout_mask.yaml` e `maps/keepout_mask.pgm` (máscara do `KeepoutFilter` para bases baixas das mesas `cafe_table` / `cafe_table_0` na sala sudeste)
   - `config/mapper_params_online_async.yaml`
   - `config/nav2_params.yaml`
-  - `launch/slam.launch.py` e `launch/navigation.launch.py` (argumentos `use_sim_time`, `map`, `params_file`, `rviz`)
+  - `launch/slam.launch.py` e `launch/navigation.launch.py` (argumentos `use_sim_time`, `map`, `params_file`, `rviz`, além de `use_composition`, `keepout_mask` e `use_keepout_filter`)
   - `rviz/slam.rviz` e `rviz/navigation.rviz`
 
 ---
@@ -35,24 +36,24 @@ A partir do URDF em `collector_robot_sim`:
 - Centro do vácuo (`vacuum_gripper_link`): `x = +0.165 m`
 - Peça acoplada (`5×5 cm`, centro nominal `x ≈ +0.183 m`, borda frontal `≈ +0.208 m`)
 
-Polígono configurado nos dois costmaps (com `footprint_padding: 0.01 m`):
+Polígono configurado nos dois costmaps (com `footprint_padding: 0.005 m`):
 ```yaml
-footprint: "[[0.220, 0.075], [0.105, 0.170], [-0.195, 0.170], [-0.195, -0.170], [0.105, -0.170], [0.220, -0.075]]"
+footprint: "[[0.215, 0.055], [0.095, 0.158], [-0.184, 0.158], [-0.184, -0.158], [0.095, -0.158], [0.215, -0.055]]"
 ```
-- **Por que hexágono afilado à frente em vez de `robot_radius` circular?**
-  - Um círculo cobrindo `+0.22 m` teria diâmetro mínimo de `0.44 m + padding` e desperdiçaria espaço lateral nas portas de `0.90 m`, além de penalizar manobras próximas à entrada.
-  - O polígono mantém largura de `0.34 m` (`0.36 m` com padding) no corpo e reduz para `0.15 m` (`0.17 m` com padding) na ponta do efetuador/peça (`x = +0.220 m`), garantindo `inscribed_radius = 0.180 m` e `circumscribed_radius = 0.269 m`.
-  - Com `inflation_radius = 0.40 m` (local) / `0.44 m` (global) e `cost_scaling_factor = 3.0 / 2.8`, o planejador global abre as curvas longe das quinas (como `Wall_99`), mantém um vale central navegável nas portas de `0.90 m` e preserva todos os 9 slots da `storage_zone` (`1.20 m` em `(-4.35, 0.65)`, incluindo `slot_*_right` em `y = 0.45`).
+- **Por que hexágono enxuto afilado à frente em vez de `robot_radius` circular?**
+  - Um círculo cobrindo `+0.215 m` teria raio circunscrito excessivo para vãos estreitos de `0.78–0.90 m`.
+  - O polígono enxugado acompanha exatamente a envoltória física real do chassi (`0.24 m`), das rodas (`0.308 m` → `±0.158 m` + `0.005 m` padding), da ventosa (`+0.142 m`) e da peça acoplada (`+0.210 m`), reduzindo **`inscribed_radius` de `0.180 m` para `0.163 m`** e **`circumscribed_radius` de `0.269 m` para `0.248 m`**.
+  - Com **`inflation_radius = 0.30 m` (`cost_scaling_factor: 5.5`) no `local_costmap`** e **`0.35 m` (`cost_scaling_factor: 4.2`) no `global_costmap`**, respeita-se `circumscribed_radius < inflation_radius`, evita-se a fusão dos halos de inflação no gargalo entre a perna da mesa e a parede norte da `storage_zone` (`~0.78–0.81 m`) e nas 4 portas de `0.90 m`, e preservam-se todos os 9 slots da baia (incluindo `slot_*_right` em `y = 0.45`).
 - **`ObstacleLayer` 2D + `inf_is_valid: true`**: substitui `VoxelLayer` (desnecessário para LiDAR planar 2D) e garante limpeza (*raytracing clearing*) mesmo quando raios atingem `inf` em corredores longos `> 8.0 m`.
-- **Crítico `ObstacleFootprint` (`scale: 0.12`) + `PathAlign/GoalAlign` (`forward_point_distance: 0.30 m`, `GoalAlign.scale: 8.0`, `GoalDist.scale: 24.0`) + `PreferForward` (`scale: 4.0`) + `Oscillation` (`oscillation_reset_time: 1.5 s`) no DWB (`sim_time: 2.8 s`, `angular_granularity: 0.05 rad`)**: avalia o polígono assimétrico rotacionado com repulsão real nas quinas (após multiplicação pela resolução `0.05 m`), permite que o *rollout* angular a `0.70 rad/s` atinja `~112° > 90°` para vencer a barreira L1 (Manhattan) de `PathAlign/GoalAlign` em giros de `180°` sem quantização em células idênticas, evita que `GoalAlign` puxe contra paredes em baias em U (`storage_zone`) mantendo penetração até o fundo da baia, permite ré suave (`min_vel_x = -0.06 m/s`) apenas perto de obstáculos (penalizada em campo aberto pelo `PreferForward` com `theta_scale = 0.0`) e desarma eventual travamento de oscilação em `1.5 s`.
-- **Janela rolante `local_costmap` `3 m × 3 m` (`dist_threshold = 1.50 m`) + `shorten_transformed_plan: True` (`forward_prune_distance: 0.90 m`, `prune_distance: 1.0 m`)**: limita o horizonte do plano local acima do *rollout* linear máximo (`max_vel_x · sim_time ≈ 0.62 m`), mantendo `GoalDist` e `GoalAlign` apontando exatamente para a abertura `+X` na saída da `storage_zone` sem *wrap-around* atrás da parede de fundo rumo à sala noroeste nem atalhos sobre a quina `Wall_99` e portas de `0.90 m`.
+- **`KeepoutFilter` (`maps/keepout_mask.{yaml,pgm}` em ambos os costmaps)**: bloqueia apenas na camada de navegação as bases baixas (`z ∈ [0.00, 0.04 m]`, `0.56 × 0.56 m`) das duas mesas `cafe_table` / `cafe_table_0` e o vão de `0.35 m` entre elas na sala sudeste (`x ∈ [6.05, 6.68]`, `y ∈ [-3.50, -1.97]`), preservando `collector_house_map.pgm` intacto para o AMCL e mantendo o corredor oeste (`1.06 m`, `x ≈ 5.55`) livre até `part_red_3`.
+- **Controlador local `RegulatedPurePursuitController` (RPP) em `3 m × 3 m`**: substitui o DWB por seguimento contínuo com *lookahead* escalado pela velocidade (`0.25–0.45 m`, `lookahead_time: 1.5 s`), giro no eixo antes de avançar quando desalinhado (`use_rotate_to_heading: true`, `allow_reversing: false`, `rotate_to_heading_angular_vel: 0.65 rad/s`), desaceleração automática proporcional à curvatura (`regulated_linear_scaling_min_radius: 0.45 m`) e ao custo inflado (`use_cost_regulated_linear_velocity_scaling: true`, `cost_scaling_dist: 0.30 m`, `inflation_cost_scaling_factor: 5.5`) e verificação de colisão à frente (`use_collision_detection: true`), eliminando travamentos `(0, 0)` em passagens estreitas.
 
 ### 2.3. Velocidades/Acelerações Suaves, Recovery e Hand-off para o `approach_controller`
 - Como as peças têm `0.05 kg` presas via `libgazebo_ros_vacuum_gripper.so` (`max_distance = 0.10 m`), acelerações bruscas no ODE podem gerar desacoplamento em curvas.
-- Limites unificados em `controller_server` (DWB), `velocity_smoother` e `behavior_server`:
-  - `max_vel_x = 0.22 m/s`, `min_vel_x = -0.06 m/s` (`-0.10 m/s` no smoother), `acc_lim_x = 0.45 m/s²`, `decel_lim_x = -0.55 m/s²`
-  - `max_vel_theta = 0.70 rad/s`, `acc_lim_theta = 0.90 rad/s²`, `decel_lim_theta = -1.10 rad/s²`
-- **`progress_checker` (`required_movement_radius: 0.25 m`, `movement_time_allowance: 8.0 s`)**: evita falsos disparos em giros completos de `180°` (~`6.6 s` no pior caso) e reduz o tempo de espera antes do *recovery* `BackUp`.
+- Limites unificados entre `controller_server` (RPP), `velocity_smoother` e `behavior_server`:
+  - `desired_linear_vel = 0.22 m/s` (`max_velocity[0] = 0.22 m/s`, `min_velocity[0] = -0.10 m/s` para *recovery* `BackUp`), `acc_lim_x = 0.45 m/s²`, `decel_lim_x = -0.55 m/s²`
+  - `rotate_to_heading_angular_vel = 0.65 rad/s` (`max_velocity[2] = 0.70 rad/s`), `max_angular_accel = 0.90 rad/s²`, `max_decel[2] = -1.10 rad/s²`
+- **`progress_checker` (`required_movement_radius: 0.25 m`, `movement_time_allowance: 8.0 s`)**: evita falsos disparos em giros completos de `180°` e mantém resposta rápida de *recovery* se necessário.
 - **`velocity_timeout: 0.25 s`**: ao cancelar a meta do Nav2 no hand-off de `PATRULHA -> APROXIMACAO_OBJETO`, casa com `stop_settle_sec: 0.25` do `/mission_controller` e libera `/cmd_vel` rapidamente para o `approach_controller`.
 
 ---
@@ -103,7 +104,7 @@ Terminal 2 (Nav2 + AMCL + RViz2):
 ```bash
 ros2 launch collector_robot_navigation navigation.launch.py use_sim_time:=true rviz:=true
 ```
-Argumentos suportados em `slam.launch.py` e `navigation.launch.py`: `use_sim_time`, `map`, `params_file`, `rviz`.
+Argumentos suportados em `slam.launch.py` e `navigation.launch.py`: `use_sim_time`, `map`, `params_file`, `rviz` (e, em `navigation.launch.py`, também `use_composition`, `keepout_mask` e `use_keepout_filter`).
 
 ### 3.4. Testes Automatizados de Validação
 ```bash
