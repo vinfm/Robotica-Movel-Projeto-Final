@@ -1,7 +1,59 @@
+# ROS 2 / colcon workspace outputs
 build/
 install/
 log/
+.ros/
+.gazebo/
+rosbag2_*/
+*.bag
+*.db3
+*.mcap
+
+# Python / pytest / packaging
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+*.egg
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# C++ / CMake / tooling caches
+compile_commands.json
+.cache/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.o
+*.so
+*.a
+
+# Logs, core dumps and temporary files
+*.log
+/core
+core.[0-9]*
+*.swp
+*.swo
+*~
+*.bak
+*.tmp
+
+# IDEs / editors / OS
+.vscode/
+.idea/
 .DS_Store
+Thumbs.db
+.env
+.env.local
+
+# Local notes and non-project documents
+/testes.md
+/docs/resumo.pdf
