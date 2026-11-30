@@ -1,0 +1,93 @@
+approach_controller:
+  ros__parameters:
+    # Frequência da malha fechada e comportamento inicial
+    control_rate_hz: 25.0
+    auto_start: false                  # true para teste isolado; false quando orquestrado pela FSM global
+
+    # Fonte de percepção (integração desacoplada com /vision_node)
+    input_mode: "auto"                 # "tf", "pose_topic" ou "auto"
+    target_frame: "part_frame"
+    pose_topic: "/detected_part/pose"
+    robot_base_frame: "base_footprint"
+    odom_frame: "odom"
+    gripper_frame: "vacuum_gripper_link"
+    target_timeout_sec: 0.5
+
+    # Tópicos e serviços do robô / atuador
+    cmd_vel_topic: "/cmd_vel"
+    odom_topic: "/odom"
+    vacuum_switch_service: "/vacuum_gripper/switch"
+    vacuum_grasping_topic: "/vacuum_gripper/grasping"
+    publish_debug_markers: true
+
+    # Geometria física do efetuador e zona segura (sem colisão rígida <= 0.167 m)
+    gripper_offset_x: 0.165
+    gripper_offset_y: 0.0
+    gripper_offset_z: 0.032
+    suction_standoff_x: 0.018          # x_target = 0.183 m (1.6 cm de folga e ~1.9 cm do vácuo)
+    min_safe_x: 0.172
+
+    # Tolerâncias finais (garantem dist_3d <= 3 cm da especificação)
+    x_tolerance: 0.006
+    y_tolerance: 0.010
+    yaw_tolerance: 0.08
+
+    # Histerese de alinhamento angular (evita oscilação ALIGN <-> APPROACH)
+    align_enter_rad: 0.14              # ~8.0 graus
+    align_exit_rad: 0.05               # ~2.9 graus
+
+    # Ganhos e saturações do controle proporcional com escalonamento de velocidade
+    kp_linear: 0.55
+    kp_angular: 1.60
+    max_linear_vel_far: 0.14
+    max_linear_vel_near: 0.05
+    max_linear_vel_final: 0.04
+    min_linear_vel: 0.015
+    max_reverse_vel: 0.04
+    near_distance_x: 0.32
+    far_distance_x: 0.55
+    max_angular_vel: 0.55
+    max_angular_vel_final: 0.35
+    min_angular_vel: 0.06
+    max_linear_accel: 0.25
+    max_angular_accel: 1.20
+
+    # Filtro exponencial + trava em odom contra auto-oclusão pela ventosa
+    # 0.260 m trava antes do início da oclusão pelo disco da ventosa (inclusive cubo a 45 deg em ~0.255 m)
+    enable_odom_lock: true
+    lock_distance_x: 0.260
+    lock_dropout_distance_x: 0.32
+    min_clean_samples: 3
+    ema_alpha: 0.35
+    max_jump_m: 0.15
+    jump_confirm_frames: 3
+
+    # Recuo seguro em desalinhamento lateral próximo ou falha de captura
+    close_backoff_x: 0.24
+    close_lateral_backoff_y: 0.030
+    backoff_distance_m: 0.14
+    backoff_speed: 0.06
+    backoff_timeout_sec: 3.5
+
+    # Estabilização e confirmação do acoplamento a vácuo
+    settle_duration_sec: 0.30
+    settle_max_sec: 1.50
+    settle_v_thresh: 0.008
+    settle_w_thresh: 0.015
+    catch_timeout_sec: 1.80
+    grasp_confirm_sec: 0.25
+
+    # Timeouts e tentativas máximas
+    wait_target_timeout_sec: 6.0
+    target_loss_grace_sec: 1.0
+    final_lock_timeout_sec: 8.0
+    max_retries: 3
+
+    # Escudo reativo contra colisão via LiDAR 2D (/scan, z = 0.155 m acima das peças)
+    enable_scan_safety: true
+    scan_topic: "/scan"
+    scan_timeout_sec: 1.0
+    safety_corridor_half_width_m: 0.175
+    front_obstacle_stop_x_bf: 0.25
+    rear_obstacle_stop_dist_bf: 0.24
+    max_front_obstacle_retries: 1
