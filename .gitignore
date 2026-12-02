@@ -55,5 +55,5 @@ Thumbs.db
 .env.local
 
 # Local notes and non-project documents
-/testes.md
-/docs/resumo.pdf
+extras
+overleaf
