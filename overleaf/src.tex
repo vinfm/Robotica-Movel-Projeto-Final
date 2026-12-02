@@ -1,6 +1,5 @@
 \documentclass[conference]{IEEEtran}
 \IEEEoverridecommandlockouts
-
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
 \usepackage[brazil]{babel}
@@ -9,12 +8,6 @@
 \usepackage{graphicx}
 \usepackage{textcomp}
 \usepackage{xcolor}
-\usepackage{booktabs}
-\usepackage{array}
-\usepackage{multirow}
-\usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc,babel}
-\usepackage[hidelinks]{hyperref}
 
 \addto\captionsbrazil{%
   \renewcommand{\abstractname}{Resumo}%
@@ -69,80 +62,39 @@ O sistema foi integralmente desenvolvido para execução nativa sobre Ubuntu Lin
 
 O espaço de trabalho (\emph{workspace}) é estruturado em seis pacotes com separação estrita de responsabilidades, sintetizados na Tabela~\ref{tab:pacotes}. Os algoritmos críticos de projeção geométrica, cinemática, máquina de estados e planejamento NBV residem em módulos Python puros desacoplados de \texttt{rclpy}, viabilizando verificação determinística em malha fechada sem necessidade de instanciar o simulador.
 
-\begin{table*}[t]
-\centering
+\begin{table}[htbp]
 \caption{Organização Modular do Sistema em Seis Pacotes ROS~2 Humble}
-\label{tab:pacotes}
-\footnotesize
-\setlength{\tabcolsep}{6pt}
-\begin{tabular}{@{}llll@{}}
-\toprule
-\textbf{Pacote} & \textbf{Tipo} & \textbf{Nó(s) Principal(is)} & \textbf{Papel e Contratos Principais} \\
-\midrule
-\texttt{collector\_robot\_common} & \texttt{ament\_python} & --- (biblioteca pura) & Álgebra 3D/quatérnios (\texttt{geometry.py}) e sanitização de ambiente Snap (\texttt{launch\_utils.py}). \\
-\texttt{collector\_robot\_sim} & \texttt{ament\_cmake} & \texttt{gazebo}, \texttt{robot\_state\_publisher} & Modelo URDF/Xacro, plugins Gazebo, cenário \texttt{collector\_house.world}, baia e peças. \\
-\texttt{collector\_robot\_vision} & \texttt{ament\_python} & \texttt{/vision\_node} & Segmentação HSV, projeção $Z = 0{,}025\text{ m}$, fusão \texttt{/scan} e publicação TF2 (\texttt{part\_frame}). \\
-\texttt{collector\_robot\_control} & \texttt{ament\_python} & \texttt{/approach\_controller} & Controle fino $(x, y, \theta)$ a $25\text{ Hz}$, trava \texttt{odom}, escudo \texttt{/scan} e sucção a vácuo. \\
-\texttt{collector\_robot\_navigation} & \texttt{ament\_cmake} & \texttt{slam\_toolbox}, \texttt{amcl}, pilha Nav2 & Mapeamento 2D, mapa salvo ($299\times 210$), footprint assimétrico, RPP e \texttt{KeepoutFilter}. \\
-\texttt{collector\_robot\_mission} & \texttt{ament\_python} & \texttt{/mission\_controller} & FSM global de 5 estados a $10\text{ Hz}$, exploração visual NBV, gestão de slots e bringup. \\
-\bottomrule
+\begin{center}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|l|c|p{5.2cm}|}
+\hline
+\textbf{Pacote}$^{\mathrm{a}}$ & \textbf{Build}$^{\mathrm{b}}$ & \textbf{Papel Principal} \\
+\hline
+\texttt{common} & Python & Álgebra 3D/quatérnios e sanitização Snap. \\
+\hline
+\texttt{sim} & CMake & URDF/Xacro, sensores, vácuo, casa e 7 peças. \\
+\hline
+\texttt{vision} & Python & \texttt{/vision\_node}: HSV, $Z=0{,}025\text{ m}$ e fusão \texttt{/scan}. \\
+\hline
+\texttt{control} & Python & \texttt{/approach\_controller}: $(x,y,\theta)$ e trava \texttt{odom}. \\
+\hline
+\texttt{navigation} & CMake & SLAM 2D, AMCL, RPP, footprint e KeepoutFilter. \\
+\hline
+\texttt{mission} & Python & \texttt{/mission\_controller}: FSM global, NBV e 9 slots. \\
+\hline
+\multicolumn{3}{l}{$^{\mathrm{a}}$Prefixo \texttt{collector\_robot\_}. $^{\mathrm{b}}$\texttt{ament\_python} / \texttt{ament\_cmake}.}
 \end{tabular}
-\end{table*}
+\label{tab:pacotes}
+\end{center}
+\end{table}
 
 A Fig.~\ref{fig:arquitetura} ilustra o grafo de nós, fluxos de sensores, contratos de controle e a hierarquia completa da árvore de transformações TF2 (\texttt{map} $\to$ \texttt{odom} $\to$ \texttt{base\_footprint} $\to$ \texttt{part\_frame}). Um princípio arquitetural inviolável do projeto é a propriedade exclusiva do tópico \texttt{/cmd\_vel}: durante a patrulha e o transporte, apenas o Nav2 comanda as rodas; ao detectar uma peça válida, o nó \texttt{/mission\_controller} cancela a meta ativa do Nav2, aguarda a parada pela odometria e habilita o \texttt{/approach\_controller} via serviço \texttt{/approach\_controller/set\_enabled}, impedindo disputas simultâneas de velocidade.
 
-\begin{figure*}[t]
-\centering
-\resizebox{\textwidth}{!}{%
-\begin{tikzpicture}[
-    font=\footnotesize,
-    blk/.style={rectangle, draw=black!75, rounded corners=3pt, align=center, minimum height=1.15cm, minimum width=3.2cm, fill=blue!5, line width=0.6pt},
-    sim/.style={blk, fill=orange!10, draw=orange!60!black, minimum width=3.3cm},
-    ctrl/.style={blk, fill=teal!8, draw=teal!60!black},
-    miss/.style={blk, fill=green!8, draw=green!50!black, minimum width=3.4cm},
-    tf/.style={rectangle, draw=gray!70, dashed, rounded corners=2pt, align=left, fill=gray!5, inner sep=5pt, font=\scriptsize},
-    arr/.style={-{Stealth[length=2.2mm]}, semithick},
-    darr/.style={{Stealth[length=2.2mm]}-{Stealth[length=2.2mm]}, semithick}
-]
-
-\node[sim] (gazebo) at (0,0) {\textbf{Gazebo Classic 11}\\(\texttt{collector\_robot\_sim})\\ODE $1\text{ kHz}$, sensores e vácuo};
-
-\node[blk] (nav2) at (6.4, 2.7) {\textbf{AMCL + Nav2 Stack}\\A* + RPP + \texttt{KeepoutFilter}\\\texttt{velocity\_smoother}};
-
-\node[blk] (vision) at (6.4, 0.0) {\textbf{\texttt{/vision\_node}}\\HSV recalibrado + $Z=0{,}025\text{ m}$\\Fusão \texttt{/scan} ($15\text{ Hz}$)};
-
-\node[ctrl] (approach) at (6.4, -2.7) {\textbf{\texttt{/approach\_controller}}\\Sub-FSM $(x,y,\theta)$ a $25\text{ Hz}$\\Trava \texttt{odom} + escudo \texttt{/scan}};
-
-\node[miss] (mission) at (13.2, 0.0) {\textbf{\texttt{/mission\_controller}}\\FSM Global (5 estados, $10\text{ Hz}$)\\Planejador NBV + Slots};
-
-\node[tf] (tftree) at (6.6, -4.85) {\textbf{Árvore TF2 (\texttt{REP-103}):} \texttt{map} $\xrightarrow{\text{amcl}}$ \texttt{odom} $\xrightarrow{\text{diff\_drive}}$ \texttt{base\_footprint} ($z=0$) $\to$ \texttt{part\_frame} (visão) / \texttt{base\_link} $\to$ \texttt{base\_scan}, \texttt{camera\_optical\_frame}, \texttt{vacuum\_gripper\_link}};
-
-% Fluxos Gazebo -> Nav2, Vision, Approach
-\draw[arr] (gazebo.north) |- node[pos=0.73, above, font=\scriptsize] {\texttt{/scan}, \texttt{/odom}, \texttt{/imu}} (nav2.west);
-\draw[arr] (gazebo.east) -- node[above, font=\scriptsize] {\texttt{/camera/image\_raw}} node[below, font=\scriptsize] {\texttt{camera\_info}, \texttt{/scan}} (vision.west);
-\draw[arr] (gazebo.south) |- node[pos=0.73, below, font=\scriptsize] {\texttt{/odom}, \texttt{/scan}, \texttt{grasping}} (approach.west);
-
-% Vision -> Approach
-\draw[arr] (vision.south) -- node[right, font=\scriptsize, align=left] {\texttt{part\_frame} (TF2)\\\texttt{/detected\_part/pose}} (approach.north);
-
-% Nav2 <-> Mission
-\draw[darr] (nav2.east) -| node[pos=0.28, above, font=\scriptsize] {Action \texttt{/navigate\_to\_pose} $\mid$ \texttt{/map}, \texttt{/keepout\_filter\_mask}} (mission.north);
-
-% Vision -> Mission
-\draw[arr] (vision.east) -- node[above, font=\scriptsize] {\texttt{/vision/part\_detected}} node[below, font=\scriptsize] {\texttt{/detected\_part/pose}, \texttt{part\_color}} (mission.west);
-
-% Mission <-> Approach
-\draw[darr] (approach.east) -| node[pos=0.28, below, font=\scriptsize] {Srv \texttt{set\_enabled}, \texttt{release} $\mid$ \texttt{/approach\_controller/state}} (mission.south);
-
-% Retorno de atuacao para o Gazebo
-\draw[arr, red!70!black] (nav2.north) -- ++(0, 0.55) -| node[pos=0.25, above, font=\scriptsize, color=red!70!black] {\texttt{/cmd\_vel} (exclusivo em \texttt{PATRULHA}/\texttt{TRANSPORTE})} ($(gazebo.north west)+(0.45,0)$);
-\draw[arr, red!70!black] (approach.south) -- ++(0, -0.55) -| node[pos=0.25, below, font=\scriptsize, color=red!70!black] {\texttt{/cmd\_vel} (aproximação) e Srv \texttt{/vacuum\_gripper/switch}} ($(gazebo.south west)+(0.45,0)$);
-
-\end{tikzpicture}%
-}
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.98\columnwidth]{fig1_arquitetura.png}}
 \caption{Arquitetura completa de nós ROS~2, contratos de comunicação e árvore TF2, evidenciando a comutação exclusiva de \texttt{/cmd\_vel} coordenada por \texttt{/mission\_controller}.}
 \label{fig:arquitetura}
-\end{figure*}
+\end{figure}
 
 \subsection{Modelagem do Robô Diferencial e Cenário \texttt{collector\_house}}
 
@@ -156,65 +108,9 @@ O posicionamento vertical relativo entre sensores, atuador e peças no solo cons
     \item \emph{Atuador frontal de sucção:} o suporte físico \texttt{suction\_mount\_link} estende-se da frente do chassi até $x = +0{,}142\text{ m}$ (altura $z_{\text{mundo}} = 0{,}032\text{ m}$), enquanto o referencial efetivo sem geometria de colisão \texttt{vacuum\_gripper\_link} localiza-se em $x = +0{,}165\text{ m}$ (com \texttt{preserveFixedJoint} e \texttt{disableFixedJointLumping} habilitados para impedir a fusão de elos pelo parser SDF do Gazebo). O plugin \texttt{libgazebo\_ros\_vacuum\_gripper.so} atua em raio máximo \texttt{max\_distance = 0,10 m}, com \texttt{ground\_plane}, \texttt{collector\_house} e \texttt{storage\_zone} declarados como corpos fixos. A escolha do vácuo elimina instabilidades numéricas de atrito e escorregamento entre malhas rígidas típicas de garras paralelas no solver ODE.
 \end{itemize}
 
-\begin{figure}[t]
-\centering
-\resizebox{\columnwidth}{!}{%
-\begin{tikzpicture}[font=\scriptsize, >=Stealth]
-% Escala: 1 unidade TikZ = 0.0625 m (16 u/m)
-% Solo e planos horizontais
-\draw[thick, black] (-3.2,0) -- (6.3,0) node[right] {$z=0$};
-\draw[dashed, gray!80] (-3.2,0.40) -- (6.3,0.40) node[right, black] {$Z_{\text{alvo}}=0{,}025\text{ m}$};
-
-% Parede de fundo no lado direito (x = 0.365 m -> 5.84)
-\fill[brown!25, draw=brown!60!black] (5.75,0) rectangle (6.15,3.0);
-\node[above, brown!60!black] at (5.95,3.0) {Parede};
-
-% Chassi [-0.180, +0.090] -> [-2.88, 1.44], z in [0.015, 0.090] -> [0.24, 1.44]
-\fill[gray!30, draw=black] (-2.88,0.24) rectangle (1.44,1.44);
-\node at (-1.58, 0.85) {Chassi ($2{,}0\text{ kg}$)};
-% Deck superior [-0.155, +0.065] -> [-2.48, 1.04], z in [0.090, 0.102] -> [1.44, 1.63]
-\fill[teal!45, draw=black] (-2.48,1.44) rectangle (1.04,1.63);
-
-% Roda (x=0, r=0.035 -> 0.56) e rodizio traseiro (x=-0.155 -> -2.48, r=0.012 -> 0.19)
-\fill[black!80] (0,0.56) circle (0.56);
-\fill[gray!60] (0,0.56) circle (0.18);
-\fill[gray!70, draw=black] (-2.48,0.19) circle (0.19);
-
-% Pedestal e LiDAR (x=-0.045 -> -0.72, z=0.155 -> 2.48)
-\fill[gray!40, draw=black] (-0.98,1.63) rectangle (-0.46,2.21);
-\fill[black!85] (-1.38,2.21) rectangle (-0.06,2.75);
-\node[above] at (-0.72,2.75) {LiDAR ($z=0{,}155\text{ m}$)};
-\draw[red!80!black, densely dashed, thick, ->] (-0.06,2.48) -- (5.75,2.48) node[pos=0.70, above, fill=white, inner sep=1pt] {Plano LiDAR ($>0{,}05\text{ m}$)};
-
-% Camera (x=0.065 -> 1.04, z=0.135 -> 2.16)
-\fill[blue!60!black, draw=black, rotate around={-28.65:(1.04,2.16)}] (0.85,1.98) rectangle (1.23,2.34);
-\node[above right] at (1.04,2.15) {Câmera ($+0{,}50\text{ rad}$)};
-% Cone visual e eixo optico
-\draw[blue!70!black, thick] (1.18,2.08) -- (4.26,0.40);
-\draw[blue!45!white, fill=blue!12, opacity=0.45] (1.18,2.08) -- (5.75,1.64) -- (5.75,0) -- (2.74,0) -- cycle;
-\draw[blue!65!black, thin, dashed] (1.18,2.08) -- (5.75,1.64);
-\draw[blue!65!black, thin, dashed] (1.18,2.08) -- (2.74,0);
-
-% Suporte e ventosa (suction_mount_link até x=0.142 -> 2.27, vacuum_gripper_link em x=0.165 -> 2.64, z=0.032 -> 0.51)
-\fill[orange!85!black, draw=black] (1.44,0.38) rectangle (2.14,0.64);
-\fill[orange!90!black, draw=black] (2.14,0.28) rectangle (2.27,0.74);
-\fill[cyan!70!black] (2.61,0.34) rectangle (2.67,0.68);
-\draw[cyan!70!black, thin, ->] (1.35,-0.52) -- (2.62,0.33);
-\node[left, align=right] at (1.35,-0.52) {\texttt{vacuum\_gripper\_link} ($x=0{,}165\text{ m}$)};
-
-% Peca no standoff x_target = 0.183 m -> centro em 2.93, largura 0.05m -> [2.53, 3.33], z in [0, 0.80]
-\fill[red!75!black, draw=black] (2.53,0) rectangle (3.33,0.80);
-\draw[red!75!black, thin, ->] (3.55,-0.52) -- (2.98,-0.02);
-\node[right] at (3.55,-0.52) {$x_{\text{target}}=0{,}183\text{ m}$};
-
-% Cota da folga fisica e trava odometrica x_lock = 0.260 m -> 4.16
-\draw[teal!70!black, thick, densely dashdotdotted] (4.16,0) -- (4.16,2.02) node[above, fill=white, inner sep=1pt] {$x_{\text{lock}}=0{,}260\text{ m}$};
-\draw[<->, black] (2.27,0.95) -- (2.53,0.95);
-\node[above] at (2.25,0.98) {$1{,}6\text{ cm}$};
-
-\end{tikzpicture}%
-}
-\caption{Esquema lateral geométrico do robô diferencial no referencial \texttt{base\_footprint} ($x=0$ no eixo das rodas): o LiDAR em $z=0{,}155\,\mathrm{m}$ transpõe as peças ($0{,}05\,\mathrm{m}$) e detecta paredes, enquanto o \emph{standoff} $x_{\mathrm{target}}=0{,}183\,\mathrm{m}$ preserva $1{,}6\,\mathrm{cm}$ de folga física frente à ventosa ($x=0{,}142\,\mathrm{m}$) e aciona a trava em \texttt{odom} em $x_{\mathrm{lock}}=0{,}260\,\mathrm{m}$.}
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.98\columnwidth]{fig2_geometria.png}}
+\caption{Esquema lateral geométrico do robô diferencial em \texttt{base\_footprint} ($x=0$ no eixo das rodas): o LiDAR em $z=0{,}155\,\mathrm{m}$ transpõe as peças ($0{,}05\,\mathrm{m}$), enquanto o \emph{standoff} $x_{\mathrm{target}}=0{,}183\,\mathrm{m}$ preserva $1{,}6\,\mathrm{cm}$ de folga frente à ventosa ($x=0{,}142\,\mathrm{m}$) e aciona a trava em \texttt{odom} em $x_{\mathrm{lock}}=0{,}260\,\mathrm{m}$.}
 \label{fig:geometria}
 \end{figure}
 
@@ -252,21 +148,24 @@ O nó \texttt{/vision\_node} (\texttt{collector\_robot\_vision}) subscreve os t�
 
 Após conversão via \texttt{cv\_bridge} e suavização gaussiana $3 \times 3$, o quadro é convertido para o espaço HSV (escala OpenCV $H \in [0,179]$, $S,V \in [0,255]$). Testes iniciais na casa simulada revelaram que faixas genéricas ($S_{\min}=150, V_{\min}=55$) classificavam $23{,}55\%$ da textura \texttt{Gazebo/Bricks} das paredes como vermelho e ativavam regiões escuras das lixeiras verdes ($V \in [23,49]$). A Tabela~\ref{tab:hsv} apresenta as faixas recalibradas diretamente a partir das amostras medidas nos materiais SDF sob iluminação e sombreamento do Gazebo.
 
-\begin{table}[t]
-\centering
-\caption{Limiares HSV Recalibrados Contra Paredes de Tijolos e Lixeiras}
-\label{tab:hsv}
-\footnotesize
-\setlength{\tabcolsep}{5pt}
-\begin{tabular}{@{}lccc@{}}
-\toprule
-\textbf{Classe / Forma} & \textbf{Matiz $H$} & \textbf{Saturação $S$} & \textbf{Valor $V$} \\
-\midrule
-Vermelha (\texttt{cube}) & $[0, 4] \cup [176, 179]$ & $[208, 255]$ & $[80, 255]$ \\
-Verde (\texttt{cylinder}) & $[50, 74]$ & $[190, 255]$ & $[75, 255]$ \\
-Azul (\texttt{cube}) & $[110, 126]$ & $[190, 255]$ & $[75, 255]$ \\
-\bottomrule
+\begin{table}[htbp]
+\caption{Limiares HSV Recalibrados Contra Tijolos e Lixeiras}
+\begin{center}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Classe} & \textbf{Matiz ($H$)} & \textbf{Sat. ($S$)} & \textbf{Val. ($V$)} \\
+\hline
+Vermelha$^{\mathrm{a}}$ & $[0, 4] \cup [176, 179]$ & $[208, 255]$ & $[80, 255]$ \\
+\hline
+Verde$^{\mathrm{b}}$ & $[50, 74]$ & $[190, 255]$ & $[75, 255]$ \\
+\hline
+Azul$^{\mathrm{a}}$ & $[110, 126]$ & $[190, 255]$ & $[75, 255]$ \\
+\hline
+\multicolumn{4}{l}{$^{\mathrm{a}}$Cubo ($5\times 5\times 5\text{ cm}$). $^{\mathrm{b}}$Cilindro ($r=2{,}5\text{ cm}$, $h=5\text{ cm}$).}
 \end{tabular}
+\label{tab:hsv}
+\end{center}
 \end{table}
 
 Cada máscara binária passa por abertura e fechamento morfológicos com elemento estruturante $5 \times 5$, extração de contornos externos e filtragem geométrica por área em pixels ($[80;\; 120000]\text{ px}$), solidez ($\text{área}/\text{área}_{\text{convexa}} \ge 0{,}65$) e razão de aspecto ($[0{,}35;\; 2{,}80]$). O centroide $(u, v)$ é obtido pelos momentos espaciais de primeira ordem ($m_{10}/m_{00},\; m_{01}/m_{00}$).
@@ -343,34 +242,8 @@ O nó \texttt{/mission\_controller} (\texttt{collector\_robot\_mission}) executa
     \item \texttt{ARMAZENAMENTO}: solicita \texttt{/approach\_controller/release} (com contingência direta em \texttt{/vacuum\_gripper/switch(false)}), contabiliza a entrega em \texttt{/mission/collected\_count}, recua em linha reta ($0{,}55\text{--}1{,}15\text{ m}$ a $0{,}12\text{ m/s}$) com guarda traseira no \texttt{/scan} ($0{,}28\text{ m}$) e retoma \texttt{PATRULHA}.
 \end{enumerate}
 
-\begin{figure}[t]
-\centering
-\resizebox{\columnwidth}{!}{%
-\begin{tikzpicture}[
-    font=\footnotesize,
-    st/.style={rectangle, draw=black!80, rounded corners=4pt, align=center, minimum width=2.7cm, minimum height=0.95cm, fill=blue!6, line width=0.65pt},
-    arr/.style={-{Stealth[length=2.1mm]}, semithick},
-]
-\node[st, fill=green!10] (pat) at (0, 2.2) {\textbf{\texttt{PATRULHA}}\\Exploração NBV (Nav2)};
-\node[st, fill=teal!10] (app) at (5.4, 2.2) {\textbf{\texttt{APROXIMACAO\_OBJETO}}\\Controle fino $(x,y,\theta)$};
-\node[st, fill=orange!12] (cat) at (5.4, 0.0) {\textbf{\texttt{CATCH}}\\Sucção e confirmação};
-\node[st, fill=cyan!10] (tra) at (5.4, -2.2) {\textbf{\texttt{TRANSPORTE}}\\Nav2 $\to$ pré-entrada/slot};
-\node[st, fill=purple!10] (arm) at (0, -2.2) {\textbf{\texttt{ARMAZENAMENTO}}\\Liberação e recuo \texttt{/scan}};
-
-% Transicoes nominais
-\draw[arr] (pat.east) -- node[above, font=\scriptsize] {Peça válida} node[below, font=\scriptsize] {(cancela Nav2)} (app.west);
-\draw[arr] (app.south) -- node[right, font=\scriptsize] {Estado \texttt{CATCH}} (cat.north);
-\draw[arr] (cat.south) -- node[right, font=\scriptsize] {\texttt{grasping=true}} (tra.north);
-\draw[arr] (tra.west) -- node[above, font=\scriptsize] {Chegou ao slot} (arm.east);
-\draw[arr] (arm.north) -- node[left, font=\scriptsize, align=right] {Saiu da baia\\(guarda \texttt{/scan})} (pat.south);
-
-% Recuperacoes e falhas
-\draw[arr, dashed, red!70!black] (app.north west) .. controls (3.2, 3.3) and (2.2, 3.3) .. node[above, font=\scriptsize] {\texttt{FAILED} / timeout $\to$ \emph{blacklist} $45\text{ s}$} (pat.north east);
-\draw[arr, dashed, orange!75!black] (cat.east) .. controls (7.6, 0.5) and (7.6, 1.7) .. node[right, font=\scriptsize, align=left] {\texttt{BACKOFF}\\(retry)} (app.east);
-\draw[arr, dashed, red!70!black] (tra.north west) -- node[above, sloped, font=\scriptsize] {Queda $>0{,}40\text{ s}$ / falha} (pat.south east);
-
-\end{tikzpicture}%
-}
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.98\columnwidth]{fig3_fsm.png}}
 \caption{Diagrama da máquina de estados finitos global executada por \texttt{/mission\_controller} com transições nominais (contínuas) e de recuperação (tracejadas).}
 \label{fig:fsm}
 \end{figure}
@@ -397,25 +270,30 @@ Para impedir que o robô atropele peças já armazenadas ou confunda itens depos
 
 Toda a lógica algorítmica e os contratos de configuração foram validados por uma suíte automatizada de $76$ testes \texttt{pytest} executada integralmente com $100\%$ de aprovação em $9{,}70\text{ s}$, cuja distribuição por módulo consta na Tabela~\ref{tab:testes}.
 
-\begin{table}[t]
-\centering
+\begin{table}[htbp]
 \caption{Distribuição da Suíte Automatizada de Testes (\texttt{pytest})}
-\label{tab:testes}
-\footnotesize
-\setlength{\tabcolsep}{5pt}
-\begin{tabular}{@{}lcc@{}}
-\toprule
-\textbf{Pacote / Escopo} & \textbf{Testes} & \textbf{Cobertura Principal} \\
-\midrule
-\texttt{collector\_robot\_common} & $5$ & Álgebra 3D, ângulos e ambiente Snap \\
-\texttt{collector\_robot\_vision} & $13$ & Projeção $Z$, HSV, tijolos, LiDAR, QoS \\
-\texttt{collector\_robot\_control} & $32$ & Cinemática ($8$), sub-FSM ($13$), acoplado ($11$) \\
-\texttt{collector\_robot\_navigation} & $6$ & Contratos YAML, mapa, footprint, keepout \\
-\texttt{collector\_robot\_mission} & $20$ & Planejador NBV ($8$) e FSM global ($12$) \\
-\midrule
-\textbf{Total aprovado} & \textbf{76 / 76} & \textbf{100\% de sucesso ($9{,}70\text{ s}$)} \\
-\bottomrule
+\begin{center}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{|l|c|p{4.6cm}|}
+\hline
+\textbf{Pacote}$^{\mathrm{a}}$ & \textbf{Testes} & \textbf{Escopo Validado} \\
+\hline
+\texttt{common} & 5 & Álgebra 3D, ângulos e ambiente Snap. \\
+\hline
+\texttt{vision} & 13 & Projeção $Z$, HSV, tijolos, LiDAR e QoS. \\
+\hline
+\texttt{control} & 32 & Cinemática (8), sub-FSM (13), acoplado (11). \\
+\hline
+\texttt{navigation} & 6 & Contratos YAML, mapa, footprint e keepout. \\
+\hline
+\texttt{mission} & 20 & Planejador NBV (8) e FSM global (12). \\
+\hline
+\textbf{Total} & \textbf{76} & \textbf{100\% aprovados sem falhas.} \\
+\hline
+\multicolumn{3}{l}{$^{\mathrm{a}}$Prefixo \texttt{collector\_robot\_}; tempo total $9{,}70\text{ s}$.}
 \end{tabular}
+\label{tab:testes}
+\end{center}
 \end{table}
 
 \subsection{Precisão Geométrica da Percepção e Rejeição de Falsos Positivos}
@@ -426,38 +304,61 @@ No teste de regressão contra a textura real \texttt{bricks.png} do Gazebo~11 re
 
 \subsection{Validação em Malha Fechada Acoplada (Visão + Controle Fino)}
 
-Para avaliar a integração direta entre o detector \texttt{PartDetector} e a máquina de estados \texttt{ApproachStateMachine}, executaram-se $10$ simulações dinâmicas em malha fechada acoplada (passo físico de $5\text{ ms}$, modelo diferencial de segunda ordem com limitação de aceleração das rodas e renderização projetiva 3D sintética das peças no quadro da câmera), variando cinco geometrias iniciais sob taxas de câmera de $30\text{ Hz}$ e $10\text{ Hz}$ (Tabela~\ref{tab:acoplado}). Adicionalmente, um cenário específico injetou perda visual de $2$ quadros (\texttt{HOLDING}) para comprovar ausência de contaminação no filtro em \texttt{odom}.
+Para avaliar a integração direta entre o detector \texttt{PartDetector} e a máquina de estados \texttt{ApproachStateMachine}, executaram-se $10$ simulações dinâmicas em malha fechada acoplada (passo físico de $5\text{ ms}$, modelo diferencial de segunda ordem com limitação de aceleração das rodas e renderização projetiva 3D sintética das peças no quadro da câmera), variando cinco geometrias iniciais sob taxas de câmera de $30\text{ Hz}$ e $10\text{ Hz}$ (Tabela~\ref{tab:acoplado} e Fig.~\ref{fig:controle_acoplado}). Adicionalmente, um cenário específico injetou perda visual de $2$ quadros (\texttt{HOLDING}) para comprovar ausência de contaminação no filtro em \texttt{odom}.
 
-\begin{table*}[t]
-\centering
-\caption{Resultados Quantitativos dos 10 Cenários Acoplados Visão--Controle em Malha Fechada}
-\label{tab:acoplado}
-\footnotesize
-\setlength{\tabcolsep}{6pt}
-\begin{tabular}{@{}lccccccc@{}}
-\toprule
-\textbf{Cenário} & \textbf{Câmera} & \textbf{Estado Final} & \textbf{$e_x$ (mm)} & \textbf{$e_y$ (mm)} & \textbf{Dist. 3D $d_{3\text{D}}$ (cm)} & \textbf{$x_{\min}$ Real (m)} & \textbf{Trava $x_{\text{lock}}$ (m)} \\
-\midrule
-\texttt{straight\_0deg} & $30\text{ Hz}$ & \texttt{SUCCEEDED} & $+7{,}95$ & $-0{,}19$ & $2{,}69$ & $0{,}1909$ & $0{,}2624$ \\
-\texttt{straight\_45deg} & $30\text{ Hz}$ & \texttt{SUCCEEDED} & $+6{,}22$ & $-0{,}21$ & $2{,}52$ & $0{,}1892$ & $0{,}2594$ \\
-\texttt{offset\_yaw} & $30\text{ Hz}$ & \texttt{SUCCEEDED} & $+7{,}59$ & $-2{,}25$ & $2{,}66$ & $0{,}1906$ & $0{,}2607$ \\
-\texttt{cylinder\_green} & $30\text{ Hz}$ & \texttt{SUCCEEDED} & $+5{,}75$ & $-0{,}20$ & $2{,}48$ & $0{,}1888$ & $0{,}2587$ \\
-\texttt{close\_backoff} & $30\text{ Hz}$ & \texttt{SUCCEEDED} & $+7{,}39$ & $-2{,}26$ & $2{,}64$ & $0{,}1904$ & $0{,}2618$ \\
-\midrule
-\texttt{straight\_0deg} & $10\text{ Hz}$ & \texttt{SUCCEEDED} & $+7{,}80$ & $-0{,}18$ & $2{,}67$ & $0{,}1908$ & $0{,}2615$ \\
-\texttt{straight\_45deg} & $10\text{ Hz}$ & \texttt{SUCCEEDED} & $+5{,}48$ & $-0{,}23$ & $2{,}45$ & $0{,}1885$ & $0{,}2587$ \\
-\texttt{offset\_yaw} & $10\text{ Hz}$ & \texttt{SUCCEEDED} & $+6{,}91$ & $-2{,}24$ & $2{,}60$ & $0{,}1899$ & $0{,}2599$ \\
-\texttt{cylinder\_green} & $10\text{ Hz}$ & \texttt{SUCCEEDED} & $+5{,}18$ & $-0{,}21$ & $2{,}42$ & $0{,}1882$ & $0{,}2582$ \\
-\texttt{close\_backoff} & $10\text{ Hz}$ & \texttt{SUCCEEDED} & $+6{,}99$ & $-2{,}31$ & $2{,}61$ & $0{,}1900$ & $0{,}2600$ \\
-\bottomrule
+\begin{table}[htbp]
+\caption{Resultados Quantitativos dos 10 Cenários Acoplados Visão--Controle}
+\begin{center}
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{|l|c|c|c|c|c|c|}
+\hline
+\textbf{Cenário}$^{\mathrm{a}}$ & \textbf{Hz} & \multicolumn{3}{|c|}{\textbf{Erro Final}} & \multicolumn{2}{|c|}{\textbf{Segurança}} \\
+\cline{3-7}
+ &  & \textbf{\textit{$e_x$ (mm)}} & \textbf{\textit{$e_y$ (mm)}} & \textbf{\textit{$d_{3\mathrm{D}}$ (cm)}} & \textbf{\textit{$x_{\min}$ (m)}} & \textbf{\textit{$x_{\mathrm{lock}}$ (m)}} \\
+\hline
+Cubo $0^\circ$ & 30 & $+7{,}95$ & $-0{,}19$ & 2,69 & 0,1909 & 0,2624 \\
+\hline
+Cubo $45^\circ$ & 30 & $+6{,}22$ & $-0{,}21$ & 2,52 & 0,1892 & 0,2594 \\
+\hline
+Desalinh. & 30 & $+7{,}59$ & $-2{,}25$ & 2,66 & 0,1906 & 0,2607 \\
+\hline
+Cilindro & 30 & $+5{,}75$ & $-0{,}20$ & 2,48 & 0,1888 & 0,2587 \\
+\hline
+Recuo & 30 & $+7{,}39$ & $-2{,}26$ & 2,64 & 0,1904 & 0,2618 \\
+\hline
+Cubo $0^\circ$ & 10 & $+7{,}80$ & $-0{,}18$ & 2,67 & 0,1908 & 0,2615 \\
+\hline
+Cubo $45^\circ$ & 10 & $+5{,}48$ & $-0{,}23$ & 2,45 & 0,1885 & 0,2587 \\
+\hline
+Desalinh. & 10 & $+6{,}91$ & $-2{,}24$ & 2,60 & 0,1899 & 0,2599 \\
+\hline
+Cilindro & 10 & $+5{,}18$ & $-0{,}21$ & 2,42 & 0,1882 & 0,2582 \\
+\hline
+Recuo & 10 & $+6{,}99$ & $-2{,}31$ & 2,61 & 0,1900 & 0,2600 \\
+\hline
+\multicolumn{7}{l}{$^{\mathrm{a}}$10/10 em \texttt{SUCCEEDED}, $x_{\min} > 0{,}167\text{ m}$ e erro \texttt{odom} de $2{,}07\text{--}7{,}47\text{ mm}$.}
 \end{tabular}
-\end{table*}
+\label{tab:acoplado}
+\end{center}
+\end{table}
 
-Todos os $10$ cenários convergiram ao estado \texttt{SUCCEEDED} com erro lateral $|e_y| \le 2{,}31\text{ mm}$, distância tridimensional final até \texttt{vacuum\_gripper\_link} entre $2{,}42$ e $2{,}69\text{ cm}$ (rigorosamente abaixo do limite de $3{,}0\text{ cm}$ e dentro do alcance de $10\text{ cm}$ do vácuo) e erro máximo do filtro em \texttt{odom} entre $2{,}07$ e $7{,}47\text{ mm}$. O menor afastamento real registrado foi $x_{\min} = 0{,}1882\text{ m}$, mantendo folga superior a $2{,}1\text{ cm}$ além do limite de colisão rígida da ventosa ($0{,}167\text{ m}$), inclusive nos casos com cubo rotacionado a $45^\circ$ e inicialização curta com \texttt{BACKOFF}, demonstrando ainda invariância frente à queda de taxa da câmera de $30\text{ Hz}$ para $10\text{ Hz}$.
+Todos os $10$ cenários convergiram ao estado \texttt{SUCCEEDED} com erro lateral $|e_y| \le 2{,}31\text{ mm}$, distância tridimensional final até \texttt{vacuum\_gripper\_link} entre $2{,}42$ e $2{,}69\text{ cm}$ (rigorosamente abaixo do limite de $3{,}0\text{ cm}$ e dentro do alcance de $10\text{ cm}$ do vácuo) e erro máximo do filtro em \texttt{odom} entre $2{,}07$ e $7{,}47\text{ mm}$. O menor afastamento real registrado foi $x_{\min} = 0{,}1882\text{ m}$, mantendo folga superior a $2{,}1\text{ cm}$ além do limite de colisão rígida da ventosa ($0{,}167\text{ m}$), inclusive nos casos com cubo rotacionado a $45^\circ$ e inicialização curta com \texttt{BACKOFF} (destacado na curva roxa da Fig.~\ref{fig:controle_acoplado}), demonstrando ainda invariância frente à queda de taxa da câmera de $30\text{ Hz}$ para $10\text{ Hz}$.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.98\columnwidth]{fig4_controle_acoplado.png}}
+\caption{Evolução temporal da distância longitudinal $x$ na malha fechada acoplada visão--controle ($30\text{ Hz}$), evidenciando o recuo \texttt{BACKOFF}, a trava em $x_{\mathrm{lock}}=0{,}260\,\mathrm{m}$ e a convergência suave até $x_{\mathrm{target}}=0{,}183\,\mathrm{m}$ fora da zona de contato rígido.}
+\label{fig:controle_acoplado}
+\end{figure}
 
 \subsection{Cobertura Autônoma NBV no Mapa Real e Critérios de Avaliação}
 
-Executado diretamente sobre o mapa salvo real \texttt{collector\_house\_map.pgm} ($299 \times 210\text{ px}$, $14{,}95 \times 10{,}50\text{ m}$) em conjunto com \texttt{keepout\_mask.pgm}, o planejador \texttt{VisualCoverageExplorer} identificou $59\,648$ células livres, $19\,653$ células navegáveis e $33\,642$ células inspecionáveis ($84{,}11\text{ m}^2$). A inicialização completa e geração do grafo de cobertura demandaram $54{,}9\text{ ms}$, produzindo automaticamente $31$ estações candidatas --- todas com folga $\ge 0{,}36\text{ m}$, nenhuma inserida na zona de depósito ou sobre as bases das mesas \texttt{cafe\_table}.
+Executado diretamente sobre o mapa salvo real \texttt{collector\_house\_map.pgm} ($299 \times 210\text{ px}$, $14{,}95 \times 10{,}50\text{ m}$) em conjunto com \texttt{keepout\_mask.pgm}, o planejador \texttt{VisualCoverageExplorer} identificou $59\,648$ células livres, $19\,653$ células navegáveis e $33\,642$ células inspecionáveis ($84{,}11\text{ m}^2$). A inicialização completa e geração do grafo de cobertura demandaram $54{,}9\text{ ms}$, produzindo automaticamente $31$ estações candidatas --- todas com folga $\ge 0{,}36\text{ m}$, nenhuma inserida na zona de depósito ou sobre as bases das mesas \texttt{cafe\_table} (Fig.~\ref{fig:mapa_nbv}).
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.98\columnwidth]{fig5_mapa_nbv.png}}
+\caption{Mapa SLAM real ($299\times 210$), máscara \texttt{KeepoutFilter} sobre as mesas da sala sudeste, área inspecionada ($84{,}3\%$) e $31$ estações NBV cobrindo $7/7$ peças sem coordenadas fixas.}
+\label{fig:mapa_nbv}
+\end{figure}
 
 Na simulação de uma rodada completa de exploração visual sobre o mapa real, a visitação sequencial das $31$ estações (percurso euclidiano acumulado de $80{,}95\text{ m}$) atingiu $84{,}34\%$ de cobertura de piso antes do reinício automático para a segunda rodada, garantindo a observação de $7/7$ ($100\%$) das peças do cenário sem qualquer codificação fixa de posições, com tempo médio de seleção por consulta de $0{,}96\text{ ms}$ (máximo de $1{,}23\text{ ms}$). Verificou-se ainda que $100\%$ dos $7$ \emph{waypoints} de contingência, a pose de pré-entrada e os $9$ slots da baia coincidem com células livres (\texttt{pixel = 254}) do mapa salvo. O conjunto dessas verificações atende integralmente aos quatro critérios formais da especificação do projeto: transição completa dos cinco estados da FSM, navegação livre de colisões sobre mapa SLAM e \texttt{KeepoutFilter}, alinhamento visual-cinemático $\le 3\text{ cm}$ sem arremesso e desacoplamento modular inspecionável via \texttt{rqt\_graph}.
 
