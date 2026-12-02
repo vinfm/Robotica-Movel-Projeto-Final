@@ -10,6 +10,13 @@ from dataclasses import dataclass
 import math
 from typing import Optional, Sequence
 
+from collector_robot_common.geometry import (
+    clamp,
+    normalize_angle,
+    quaternion_to_yaw,
+    transform_point_3d,
+)
+
 
 @dataclass(frozen=True)
 class Point3D:
@@ -54,61 +61,21 @@ class TargetErrors:
     planar_error: float
 
 
-def normalize_angle(angle: float) -> float:
-    """Normaliza um ângulo em radianos para o intervalo ``[-pi, pi]``."""
-    return math.atan2(math.sin(angle), math.cos(angle))
-
-
-def quaternion_to_yaw(qx: float, qy: float, qz: float, qw: float) -> float:
-    """Extrai o ângulo de guinada (yaw) a partir de um quatérnio."""
-    norm = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
-    if norm > 1e-12:
-        qx /= norm
-        qy /= norm
-        qz /= norm
-        qw /= norm
-    siny_cosp = 2.0 * (qw * qz + qx * qy)
-    cosy_cosp = 1.0 - 2.0 * (qy * qy + qz * qz)
-    return math.atan2(siny_cosp, cosy_cosp)
-
-
-def _cross(
-    ax: float, ay: float, az: float, bx: float, by: float, bz: float
-) -> tuple[float, float, float]:
-    return (
-        ay * bz - az * by,
-        az * bx - ax * bz,
-        ax * by - ay * bx,
-    )
-
-
 def transform_point(point: Point3D, tf: TransformData) -> Point3D:
     """Aplica ``tf`` (source -> target) a um ponto 3D usando fórmula vetorial pura."""
-    norm = math.sqrt(tf.qx * tf.qx + tf.qy * tf.qy + tf.qz * tf.qz + tf.qw * tf.qw)
-    if norm > 1e-12:
-        qx = tf.qx / norm
-        qy = tf.qy / norm
-        qz = tf.qz / norm
-        qw = tf.qw / norm
-    else:
-        qx, qy, qz, qw = 0.0, 0.0, 0.0, 1.0
-
-    c1x, c1y, c1z = _cross(qx, qy, qz, point.x, point.y, point.z)
-    c1x *= 2.0
-    c1y *= 2.0
-    c1z *= 2.0
-
-    c2x, c2y, c2z = _cross(qx, qy, qz, c1x, c1y, c1z)
-
-    rx = point.x + qw * c1x + c2x
-    ry = point.y + qw * c1y + c2y
-    rz = point.z + qw * c1z + c2z
-
-    return Point3D(
-        x=tf.tx + rx,
-        y=tf.ty + ry,
-        z=tf.tz + rz,
+    ox, oy, oz = transform_point_3d(
+        point.x,
+        point.y,
+        point.z,
+        tf.tx,
+        tf.ty,
+        tf.tz,
+        tf.qx,
+        tf.qy,
+        tf.qz,
+        tf.qw,
     )
+    return Point3D(x=ox, y=oy, z=oz)
 
 
 def extract_corridor_obstacles(
@@ -251,13 +218,6 @@ def compute_target_errors(
         dist_3d_to_gripper=dist_3d,
         planar_error=planar_error,
     )
-
-
-def clamp(val: float, lo: float, hi: float) -> float:
-    """Limita ``val`` ao intervalo fechado ``[lo, hi]``."""
-    if lo > hi:
-        lo, hi = hi, lo
-    return max(lo, min(hi, val))
 
 
 def apply_min_magnitude(val: float, min_mag: float, active_condition: bool) -> float:

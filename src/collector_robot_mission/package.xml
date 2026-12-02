@@ -27,6 +27,7 @@
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>rviz2</exec_depend>
+  <exec_depend>collector_robot_common</exec_depend>
   <exec_depend>collector_robot_sim</exec_depend>
   <exec_depend>collector_robot_vision</exec_depend>
   <exec_depend>collector_robot_control</exec_depend>

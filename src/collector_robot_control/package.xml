@@ -20,6 +20,7 @@
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>collector_robot_common</exec_depend>
   <exec_depend>collector_robot_vision</exec_depend>
 
   <test_depend>pytest</test_depend>

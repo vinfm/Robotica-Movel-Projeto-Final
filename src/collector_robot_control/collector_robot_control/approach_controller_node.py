@@ -18,6 +18,8 @@ from std_srvs.srv import SetBool, Trigger
 import tf2_ros
 from visualization_msgs.msg import Marker, MarkerArray
 
+from collector_robot_common.geometry import stamp_to_ns
+
 from .approach_state_machine import (
     ApproachConfig,
     ApproachState,
@@ -51,10 +53,6 @@ def _tf_msg_to_data(tf_msg: TransformStamped) -> TransformData:
         qz=float(q.z),
         qw=float(q.w),
     )
-
-
-def _stamp_to_ns(sec: int, nanosec: int) -> int:
-    return int(sec) * 1_000_000_000 + int(nanosec)
 
 
 class ApproachControllerNode(Node):
@@ -302,7 +300,7 @@ class ApproachControllerNode(Node):
         self._front_obstacle_x_bf = front_x
         self._rear_obstacle_dist_bf = rear_d
 
-        stamp_ns = _stamp_to_ns(msg.header.stamp.sec, msg.header.stamp.nanosec)
+        stamp_ns = stamp_to_ns(msg.header.stamp.sec, msg.header.stamp.nanosec)
         if stamp_ns == 0:
             stamp_ns = self.get_clock().now().nanoseconds
         self._last_scan_stamp_ns = stamp_ns if stamp_ns > 0 else None
@@ -442,7 +440,7 @@ class ApproachControllerNode(Node):
         except tf2_ros.TransformException:
             return False, False, None, None
 
-        stamp_ns = _stamp_to_ns(
+        stamp_ns = stamp_to_ns(
             tf_bf.header.stamp.sec, tf_bf.header.stamp.nanosec
         )
         if not self._is_stamp_fresh(stamp_ns, now_ns):
@@ -467,7 +465,7 @@ class ApproachControllerNode(Node):
         if msg is None:
             return False, False, None, None
 
-        stamp_ns = _stamp_to_ns(msg.header.stamp.sec, msg.header.stamp.nanosec)
+        stamp_ns = stamp_to_ns(msg.header.stamp.sec, msg.header.stamp.nanosec)
         if not self._is_stamp_fresh(stamp_ns, now_ns):
             return False, False, None, None
 

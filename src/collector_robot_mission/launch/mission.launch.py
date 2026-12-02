@@ -9,52 +9,7 @@ from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-
-_SNAP_PATH_VARS = (
-    'GTK_PATH',
-    'GTK_EXE_PREFIX',
-    'GTK_DATA_PREFIX',
-    'GTK_IM_MODULE_FILE',
-    'GIO_MODULE_DIR',
-    'GSETTINGS_SCHEMA_DIR',
-    'LOCPATH',
-    'GDK_PIXBUF_MODULEDIR',
-    'GDK_PIXBUF_MODULE_FILE',
-    'QT_PLUGIN_PATH',
-    'LIBGL_DRIVERS_PATH',
-)
-
-_SNAP_LIST_VARS = (
-    'LD_LIBRARY_PATH',
-    'XDG_DATA_DIRS',
-    'XDG_CONFIG_DIRS',
-)
-
-
-def _clean_snap_env():
-    """Remove variáveis /snap/* herdadas de editores Snap que quebram o rviz2."""
-    env = os.environ.copy()
-    for key in list(env.keys()):
-        if key.startswith('SNAP'):
-            env.pop(key, None)
-
-    for key in _SNAP_PATH_VARS:
-        if '/snap/' in env.get(key, ''):
-            env.pop(key, None)
-
-    for key in _SNAP_LIST_VARS:
-        val = env.get(key)
-        if not val or '/snap/' not in val:
-            continue
-        cleaned = [
-            entry for entry in val.split(os.pathsep) if entry and '/snap/' not in entry
-        ]
-        if cleaned:
-            env[key] = os.pathsep.join(cleaned)
-        else:
-            env.pop(key, None)
-
-    return env
+from collector_robot_common.launch_utils import clean_snap_env
 
 
 def generate_launch_description():
@@ -106,7 +61,7 @@ def generate_launch_description():
             executable='rviz2',
             name='rviz2_mission',
             output='screen',
-            env=_clean_snap_env(),
+            env=clean_snap_env(),
             arguments=['-d', rviz_config],
             parameters=[{'use_sim_time': use_sim_time}],
             condition=IfCondition(rviz),

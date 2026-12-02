@@ -18,15 +18,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 
-
-def _yaw_from_quat(x: float, y: float, z: float, w: float) -> float:
-    siny_cosp = 2.0 * (w * z + x * y)
-    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
-    return math.atan2(siny_cosp, cosy_cosp)
-
-
-def _wrap_angle(angle: float) -> float:
-    return math.atan2(math.sin(angle), math.cos(angle))
+from collector_robot_common.geometry import normalize_angle, quaternion_to_yaw
 
 
 DEFAULT_WAYPOINTS: List[Tuple[float, float]] = [
@@ -137,7 +129,7 @@ class AutoExploreMapNode(Node):
     def _odom_cb(self, msg: Odometry) -> None:
         p = msg.pose.pose.position
         q = msg.pose.pose.orientation
-        self._pose = (float(p.x), float(p.y), _yaw_from_quat(q.x, q.y, q.z, q.w))
+        self._pose = (float(p.x), float(p.y), quaternion_to_yaw(q.x, q.y, q.z, q.w))
 
     def _scan_cb(self, msg: LaserScan) -> None:
         front_min = float('inf')
@@ -146,7 +138,7 @@ class AutoExploreMapNode(Node):
         angle = msg.angle_min
         for r in msg.ranges:
             if math.isfinite(r) and msg.range_min <= r <= msg.range_max:
-                a = _wrap_angle(angle)
+                a = normalize_angle(angle)
                 if -0.45 <= a <= 0.45:
                     front_min = min(front_min, r)
                 elif 0.45 < a <= 1.25:
@@ -215,7 +207,7 @@ class AutoExploreMapNode(Node):
                 f'({tx:.2f}, {ty:.2f})'
             )
 
-        heading_err = _wrap_angle(math.atan2(dy, dx) - yaw)
+        heading_err = normalize_angle(math.atan2(dy, dx) - yaw)
 
         # Guarda de seguranca LiDAR para evitar colisao caso haja deriva
         if self._front_min_dist < self._safety_dist and abs(heading_err) < 0.7:

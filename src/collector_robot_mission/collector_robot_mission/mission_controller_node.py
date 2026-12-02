@@ -26,6 +26,7 @@ from std_srvs.srv import SetBool, Trigger
 import tf2_ros
 from visualization_msgs.msg import Marker, MarkerArray
 
+from collector_robot_common.geometry import stamp_to_ns
 from .exploration_planner import ExplorerConfig, VisualCoverageExplorer
 from .mission_state_machine import (
     DEFAULT_PATROL_WAYPOINTS,
@@ -48,10 +49,6 @@ from .mission_state_machine import (
     transform_point_3d,
     yaw_to_quaternion,
 )
-
-
-def _stamp_to_ns(sec: int, nanosec: int) -> int:
-    return int(sec) * 1_000_000_000 + int(nanosec)
 
 
 def _flatten_waypoints(waypoints: tuple[Waypoint2D, ...]) -> list[float]:
@@ -709,7 +706,7 @@ class MissionControllerNode(Node):
     # TF2: pose do robô em map e projeção da peça para map
     # ------------------------------------------------------------------
     def _is_stamp_fresh(self, sec: int, nanosec: int, now_ns: int) -> bool:
-        stamp_ns = _stamp_to_ns(sec, nanosec)
+        stamp_ns = stamp_to_ns(sec, nanosec)
         if stamp_ns == 0:
             return True
         age_sec = (now_ns - stamp_ns) / 1e9
@@ -742,7 +739,7 @@ class MissionControllerNode(Node):
         if source_frame == target_frame:
             return (px, py, pz)
 
-        stamp_ns = _stamp_to_ns(stamp.sec, stamp.nanosec)
+        stamp_ns = stamp_to_ns(stamp.sec, stamp.nanosec)
         lookup_time = Time.from_msg(stamp) if stamp_ns != 0 else Time()
         try:
             tf_msg = self._tf_buffer.lookup_transform(
