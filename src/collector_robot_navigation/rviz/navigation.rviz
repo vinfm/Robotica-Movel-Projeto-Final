@@ -133,6 +133,20 @@ Visualization Manager:
         Value: /map
       Use Timestamp: false
       Value: true
+    - Alpha: 0.45
+      Class: rviz_default_plugins/Map
+      Color Scheme: costmap
+      Draw Behind: false
+      Enabled: true
+      Name: KeepoutMask
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /keepout_filter_mask
+      Use Timestamp: false
+      Value: true
     - Alpha: 1
       Class: nav2_rviz_plugins/ParticleCloud
       Color: 0; 200; 80

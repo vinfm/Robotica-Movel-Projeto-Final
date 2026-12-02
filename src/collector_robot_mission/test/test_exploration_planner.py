@@ -60,9 +60,16 @@ def _read_pgm_as_occ(pgm_path: Path, yaml_path: Path):
     img = np.frombuffer(raw_bytes[pos:], dtype=np.uint8).reshape((h, w))[::-1, :]
 
     occ_prob = (float(maxval) - img.astype(np.float32)) / float(maxval)
+    mode = str(meta.get('mode', 'trinary')).strip().lower()
     occ = np.full((h, w), -1, dtype=np.int8)
     occ[occ_prob > occ_thresh] = 100
     occ[occ_prob < free_thresh] = 0
+    if mode == 'scale' and occ_thresh > free_thresh:
+        mid = (occ_prob >= free_thresh) & (occ_prob <= occ_thresh)
+        scaled = np.rint(
+            99.0 * (occ_prob[mid] - free_thresh) / (occ_thresh - free_thresh)
+        )
+        occ[mid] = np.clip(scaled, 1, 99).astype(np.int8)
     return w, h, res, ox, oy, occ
 
 

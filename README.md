@@ -157,6 +157,7 @@ source install/setup.bash
 ### Suíte Completa de Testes Unitários (`pytest`)
 Sem necessidade de abrir o Gazebo (`76` testes distribuídos em `5` common + `13` vision + `32` control/integration + `6` navigation + `20` mission):
 ```bash
+PYTHONNOUSERSITE=1 \
 PYTHONPATH="src/collector_robot_common:src/collector_robot_vision:src/collector_robot_control:src/collector_robot_mission" \
   python3 -m pytest \
     src/collector_robot_common/test \

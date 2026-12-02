@@ -320,10 +320,13 @@ def test_keepout_mask_blocks_cafe_table_bases_and_keeps_west_corridor_free() -> 
     )
 
     assert mask_meta['image'] == 'keepout_mask.pgm'
+    assert mask_meta['mode'] == 'scale'
+    assert 0.0 < float(mask_meta['free_thresh']) <= 0.05
+    assert 0.95 <= float(mask_meta['occupied_thresh']) < 1.0
     res = float(mask_meta['resolution'])
     assert math.isclose(res, float(map_meta['resolution']), rel_tol=1e-6)
     assert [float(v) for v in mask_meta['origin']] == [float(v) for v in map_meta['origin']]
-    ox, oy, _ = [float(v) for v in mask_meta['origin']]
+    ox, oy, _ = [float(v) for v in map_meta['origin']]
 
     mw, mh, _, _ = _read_pgm(PKG_DIR / 'maps' / map_meta['image'])
     width, height, maxval, pixels = _read_pgm(PKG_DIR / 'maps' / mask_meta['image'])
@@ -340,11 +343,25 @@ def test_keepout_mask_blocks_cafe_table_bases_and_keeps_west_corridor_free() -> 
     blocked_points = [
         (6.36, -3.19),  # coluna/base de cafe_table
         (6.36, -2.28),  # coluna/base de cafe_table_0
+        (6.36, -1.94),  # margem norte simetrica da base de cafe_table_0
         (6.12, -3.40),  # canto SW da base solida 0.56 x 0.56 m
         (6.36, -2.75),  # vao intransponivel de 35 cm entre as duas bases
     ]
     for wx, wy in blocked_points:
         assert pixel_at(wx, wy) == 0, f'Ponto ({wx}, {wy}) deveria estar bloqueado na keepout_mask'
+
+    # Halo pre-inflado (KeepoutFilter roda apos InflationLayer no Nav2)
+    halo_points = [
+        (5.85, -2.75),  # halo oeste (impede NavfnPlanner de raspar x=6.00)
+        (6.36, -1.75),  # halo norte (afasta a curva ao entrar pela porta SE)
+        (6.36, -3.65),  # halo sul
+        (6.85, -2.75),  # halo leste
+    ]
+    for wx, wy in halo_points:
+        val = pixel_at(wx, wy)
+        assert 0 < val < 254, (
+            f'Ponto ({wx}, {wy}) deveria estar no halo pre-inflado da keepout_mask, teve pixel={val}'
+        )
 
     free_points = [
         (5.55, -2.75),  # corredor oeste livre (1.06 m)
@@ -354,4 +371,4 @@ def test_keepout_mask_blocks_cafe_table_bases_and_keeps_west_corridor_free() -> 
         (-2.00, 0.80),  # spawn padrao
     ]
     for wx, wy in free_points:
-        assert pixel_at(wx, wy) >= 250, f'Ponto ({wx}, {wy}) deveria estar livre na keepout_mask'
+        assert pixel_at(wx, wy) >= 254, f'Ponto ({wx}, {wy}) deveria estar livre na keepout_mask'

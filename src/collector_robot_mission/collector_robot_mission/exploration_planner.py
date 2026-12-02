@@ -460,7 +460,9 @@ class VisualCoverageExplorer:
         ox, oy = self._origin_x, self._origin_y
 
         keepout = self._align_keepout()
-        free = (self._map_grid == 0) & (keepout <= 50)
+        # Em mode: scale, apenas células letais (== 100) representam obstáculos físicos;
+        # valores intermediários (1..99) são halo de inflação para o KeepoutFilter do Nav2.
+        free = (self._map_grid == 0) & (keepout < 100)
         self._free_mask = free
 
         obs_mask = ~free
