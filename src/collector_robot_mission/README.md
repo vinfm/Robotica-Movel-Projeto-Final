@@ -6,9 +6,9 @@ Pacote ROS 2 Humble (`ament_python`) responsável pela **orquestração global d
 
 ## 1. Estados Globais da Especificação (`/mission/state`)
 
-Implementados em Python puro em `mission_state_machine.py` com sub-fases internas para garantir *hand-off* determinístico e propriedade exclusiva de `/cmd_vel`:
+Implementados em Python puro em `mission_state_machine.py` com sub-fases internas para garantir *hand-off* determinístico e propriedade exclusiva de `/cmd_vel`, integrados ao explorador `exploration_planner.py`:
 
-1. **`PATRULHA`**: percorre ciclicamente os 7 *waypoints* calibrados aos cômodos de `collector_house.world` via Nav2 (`/navigate_to_pose`), aguarda *dwell* (`1.0 s`) em cada ponto e monitora detecções válidas em `/vision/part_detected` + `/detected_part/pose` (ou TF `part_frame`).
+1. **`PATRULHA`**: por padrão (`exploration_mode: "nbv_coverage"`), usa `VisualCoverageExplorer` sobre `/map` + `/keepout_filter_mask` para gerar estações livres, rastrear continuamente o cone visual da câmera (`mark_camera_fov`), escolher a próxima estação por ganho visual / distância geodésica real (*Next-Best-View*) e executar varredura local com saída antecipada (`PATROL_SCANNING`). Mantém *fallback* automático para os 7 *waypoints* clássicos (`exploration_mode: "waypoints"` ou ausência de `/map`), monitorando `/vision/part_detected` + `/detected_part/pose` (ou TF `part_frame`).
 2. **`APROXIMACAO_OBJETO`**: cancela o Nav2, confirma parada pela odometria, transfere `/cmd_vel` ao `/approach_controller` via `/approach_controller/set_enabled(true)` e aguarda a captura ignorando estados terminais obsoletos.
 3. **`CATCH`**: supervisiona a ativação/confirmação do vácuo (`/vacuum_gripper/grasping`); permite *retry* automático (`BACKOFF`) se o controle fino recuar, e inicia o transporte após confirmação da sucção.
 4. **`TRANSPORTE`**: desabilita o `approach_controller` (mantendo o vácuo ligado), navega até a pré-entrada em `+X` (`(-3.15, 0.65, π)`) e depois até o próximo *slot* livre dentro da `storage_zone` (ordenados de trás para frente, com *fallback* central). Se `/vacuum_gripper/grasping` cair por mais de `0.40 s`, executa recuperação automática.
@@ -28,9 +28,10 @@ Implementados em Python puro em `mission_state_machine.py` com sub-fases interna
 | Interface | Nome | Tipo | Papel |
 | :--- | :--- | :--- | :--- |
 | Pub | `/mission/state` | `std_msgs/msg/String` | Estado global (`PATRULHA`, `APROXIMACAO_OBJETO`, `CATCH`, `TRANSPORTE`, `ARMAZENAMENTO`) |
-| Pub | `/mission/status` | `std_msgs/msg/String` | Resumo com sub-fase, waypoint, coletas e motivo |
+| Pub | `/mission/status` | `std_msgs/msg/String` | Resumo com sub-fase, cobertura/rodada (ou waypoint), coletas e motivo |
 | Pub | `/mission/collected_count` | `std_msgs/msg/Int32` | Contador de peças entregues na `storage_zone` |
-| Pub | `/mission/debug_markers` | `visualization_msgs/msg/MarkerArray` | Waypoints, baia, zona de exclusão, slots e blacklist no RViz2 |
+| Pub | `/mission/debug_markers` | `visualization_msgs/msg/MarkerArray` | Cobertura visual, estações/alvo NBV, baia, exclusão, slots e blacklist |
+| Sub | `/map`, `/keepout_filter_mask` | `nav_msgs/msg/OccupancyGrid` | Grade de ocupação e máscara `KeepoutFilter` para exploração NBV |
 | Pub | `/cmd_vel` | `geometry_msgs/msg/Twist` | Usado apenas na parada pré-aproximação e no recuo da saída |
 | Action | `/navigate_to_pose` | `nav2_msgs/action/NavigateToPose` | Patrulha e transporte até `storage_zone` |
 | Srv Client | `/approach_controller/set_enabled` | `std_srvs/srv/SetBool` | Ativa/pausa controle fino sem desligar vácuo |

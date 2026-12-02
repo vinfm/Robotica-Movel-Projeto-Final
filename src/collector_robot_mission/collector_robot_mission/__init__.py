@@ -1,5 +1,10 @@
 """Pacote ROS 2 de orquestração global e bringup completo da missão do robô coletor."""
 
+from .exploration_planner import (
+    ExplorationStation,
+    ExplorerConfig,
+    VisualCoverageExplorer,
+)
 from .mission_state_machine import (
     ACTIVE_APPROACH_STATES,
     APPROACH_ONLY_STATES,
@@ -29,6 +34,8 @@ __all__ = [
     'DEFAULT_STORAGE_FALLBACK_SLOT',
     'DEFAULT_STORAGE_PRE_ENTRY',
     'DEFAULT_STORAGE_SLOTS',
+    'ExplorationStation',
+    'ExplorerConfig',
     'MissionConfig',
     'MissionInput',
     'MissionOutput',
@@ -39,5 +46,6 @@ __all__ = [
     'Point2D',
     'SubPhase',
     'TemporaryBlacklist',
+    'VisualCoverageExplorer',
     'Waypoint2D',
 ]

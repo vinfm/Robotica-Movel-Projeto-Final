@@ -141,9 +141,9 @@ controller_server:
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       desired_linear_vel: 0.22
-      lookahead_dist: 0.35
-      min_lookahead_dist: 0.25
-      max_lookahead_dist: 0.45
+      lookahead_dist: 0.42
+      min_lookahead_dist: 0.28
+      max_lookahead_dist: 0.55
       lookahead_time: 1.5
       rotate_to_heading_angular_vel: 0.65
       transform_tolerance: 0.2
@@ -158,7 +158,7 @@ controller_server:
       regulated_linear_scaling_min_speed: 0.10
       use_rotate_to_heading: true
       allow_reversing: false
-      rotate_to_heading_min_angle: 0.785
+      rotate_to_heading_min_angle: 1.30
       max_angular_accel: 0.90
       max_robot_pose_search_dist: 1.0
       use_interpolation: true

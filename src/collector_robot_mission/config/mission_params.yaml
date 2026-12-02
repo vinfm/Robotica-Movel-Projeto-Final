@@ -27,8 +27,26 @@ mission_controller:
     cmd_vel_topic: "/cmd_vel"
     odom_topic: "/odom"
     scan_topic: "/scan"
+    map_topic: "/map"
+    keepout_mask_topic: "/keepout_filter_mask"
     retreat_rear_cone_half_angle_rad: 0.52
     publish_debug_markers: true
+
+    # Exploração autônoma por cobertura visual (Next-Best-View)
+    exploration_mode: "nbv_coverage"
+    map_wait_timeout_sec: 3.0
+    min_station_clearance_m: 0.36
+    min_station_spacing_m: 1.10
+    camera_min_range_m: 0.18
+    camera_max_range_m: 0.92
+    camera_half_fov_rad: 0.44
+    min_station_gain_cells: 120
+    scan_min_local_unseen_cells: 45
+    coverage_reset_threshold: 0.92
+    scan_angular_vel_rad_s: 0.55
+    scan_max_angle_rad: 6.283185
+    scan_min_wall_clearance_m: 0.24
+    unreachable_station_ttl_sec: 60.0
 
     # Waypoints de patrulha cobrindo os cômodos das 7 peças de collector_house.world
     # Lista plana [x0, y0, yaw0, x1, y1, yaw1, ...] compatível com rclpy (ROS 2 Humble)

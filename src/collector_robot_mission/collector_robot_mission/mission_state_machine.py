@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 import math
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 
 class MissionState(Enum):
@@ -29,6 +29,7 @@ class SubPhase(Enum):
     WAIT_READY = 'WAIT_READY'
     PATROL_NAVIGATING = 'PATROL_NAVIGATING'
     PATROL_DWELLING = 'PATROL_DWELLING'
+    PATROL_SCANNING = 'PATROL_SCANNING'
     STOPPING_FOR_APPROACH = 'STOPPING_FOR_APPROACH'
     APPROACH_ACTIVATING = 'APPROACH_ACTIVATING'
     APPROACH_TRACKING = 'APPROACH_TRACKING'
@@ -307,6 +308,22 @@ class MissionConfig:
     patrol_goal_timeout_sec: float = 90.0
     nav_retry_delay_sec: float = 1.0
 
+    # Exploração autônoma por cobertura visual (NBV)
+    exploration_mode: str = 'nbv_coverage'
+    map_wait_timeout_sec: float = 3.0
+    min_station_clearance_m: float = 0.36
+    min_station_spacing_m: float = 1.10
+    camera_min_range_m: float = 0.18
+    camera_max_range_m: float = 0.92
+    camera_half_fov_rad: float = 0.44
+    min_station_gain_cells: int = 120
+    scan_min_local_unseen_cells: int = 45
+    coverage_reset_threshold: float = 0.92
+    scan_angular_vel_rad_s: float = 0.55
+    scan_max_angle_rad: float = 6.283185
+    scan_min_wall_clearance_m: float = 0.24
+    unreachable_station_ttl_sec: float = 60.0
+
     # Blacklist temporária em caso de FAILED
     blacklist_ttl_sec: float = 45.0
     blacklist_radius_m: float = 0.45
@@ -359,6 +376,7 @@ class MissionInput:
     is_grasping: bool = False
     part_candidate: Optional[PartCandidate] = None
     rear_obstacle_dist: Optional[float] = None
+    min_obstacle_dist: Optional[float] = None
 
 
 @dataclass
@@ -384,6 +402,7 @@ class MissionStateMachine:
         self,
         config: Optional[MissionConfig] = None,
         enabled: bool = True,
+        explorer: Optional[Any] = None,
     ) -> None:
         self.config = config or MissionConfig()
         if not self.config.patrol_waypoints:
@@ -392,6 +411,7 @@ class MissionStateMachine:
             raise ValueError('storage_slots deve conter ao menos 1 slot.')
 
         self._enabled: bool = bool(enabled)
+        self._explorer: Optional[Any] = explorer
         self._state: MissionState = MissionState.PATRULHA
         self._sub_phase: SubPhase = SubPhase.WAIT_READY
         self._blacklist = TemporaryBlacklist()
@@ -409,10 +429,16 @@ class MissionStateMachine:
         self._catch_verify_elapsed: float = 0.0
         self._release_quiet_elapsed: float = 0.0
         self._cooldown_until_sec: float = -1.0
+        self._map_wait_elapsed: float = 0.0
 
         self._patrol_goal_dispatched: bool = False
+        self._active_patrol_goal: Optional[Waypoint2D] = None
         self._nav_retry_wait_remaining: float = 0.0
         self._consecutive_nav_failures: int = 0
+
+        self._scan_turn_sign: float = 1.0
+        self._scan_accumulated_rad: float = 0.0
+        self._scan_last_yaw: Optional[float] = None
 
         self._active_target_map: Optional[Point2D] = None
         self._approach_started: bool = False
@@ -478,6 +504,25 @@ class MissionStateMachine:
         """Última posição conhecida em ``map`` da peça atualmente perseguida."""
         return self._active_target_map
 
+    @property
+    def explorer(self) -> Optional[Any]:
+        """Instância opcional do explorador por cobertura visual NBV."""
+        return self._explorer
+
+    @property
+    def using_nbv_exploration(self) -> bool:
+        """Indica se a patrulha está operando com o explorador NBV pronto."""
+        return (
+            self._explorer is not None
+            and self.config.exploration_mode == 'nbv_coverage'
+            and bool(self._explorer.is_ready)
+        )
+
+    @property
+    def active_patrol_goal(self) -> Waypoint2D:
+        """Alvo atual de patrulha (estação NBV ou waypoint clássico)."""
+        return self._active_patrol_goal or self.current_waypoint
+
     def set_enabled(
         self,
         enabled: bool,
@@ -502,6 +547,7 @@ class MissionStateMachine:
             )
 
         was_publishing = self._sub_phase in (
+            SubPhase.PATROL_SCANNING,
             SubPhase.STOPPING_FOR_APPROACH,
             SubPhase.STORAGE_RELEASING,
             SubPhase.STORAGE_SETTLE,
@@ -516,6 +562,7 @@ class MissionStateMachine:
 
         self._detection_elapsed = 0.0
         self._drop_elapsed = 0.0
+        self._map_wait_elapsed = 0.0
         self._active_target_map = None
         self._approach_started = False
         self._transition(MissionState.PATRULHA, SubPhase.WAIT_READY)
@@ -578,6 +625,9 @@ class MissionStateMachine:
         if new_state != self._state:
             self._state = new_state
             self._state_elapsed = 0.0
+        if new_state != MissionState.PATRULHA or new_sub == SubPhase.WAIT_READY:
+            self._consecutive_nav_failures = 0
+            self._nav_retry_wait_remaining = 0.0
         self._sub_phase = new_sub
         self._sub_elapsed = 0.0
         self._quiet_elapsed = 0.0
@@ -586,6 +636,47 @@ class MissionStateMachine:
         self._release_retried = False
         if new_sub != SubPhase.PATROL_NAVIGATING:
             self._patrol_goal_dispatched = False
+
+    def _select_patrol_goal(self, inp: MissionInput) -> Waypoint2D:
+        if self.using_nbv_exploration:
+            assert self._explorer is not None
+            pose = inp.robot_pose_map or self._active_patrol_goal or self.current_waypoint
+            target = self._explorer.select_next_target(pose, inp.now_sec)
+            if target is not None:
+                self._active_patrol_goal = target
+                return target
+        wp = self.current_waypoint
+        self._active_patrol_goal = wp
+        return wp
+
+    def _dispatch_patrol_goal(self, inp: MissionInput) -> Waypoint2D:
+        self._patrol_goal_dispatched = True
+        return self._select_patrol_goal(inp)
+
+    @staticmethod
+    def _current_yaw_for_scan(inp: MissionInput) -> Optional[float]:
+        if inp.odom_pose is not None:
+            return inp.odom_pose.yaw
+        if inp.robot_pose_map is not None:
+            return inp.robot_pose_map.yaw
+        return None
+
+    def _start_patrol_scanning(
+        self, inp: MissionInput, turn_sign: float
+    ) -> MissionOutput:
+        self._scan_turn_sign = 1.0 if turn_sign >= 0.0 else -1.0
+        self._scan_accumulated_rad = 0.0
+        self._scan_last_yaw = self._current_yaw_for_scan(inp)
+        self._transition(MissionState.PATRULHA, SubPhase.PATROL_SCANNING)
+        omega = self._scan_turn_sign * abs(self.config.scan_angular_vel_rad_s)
+        return MissionOutput(
+            state=self._state,
+            sub_phase=self._sub_phase,
+            publish_cmd_vel=True,
+            cmd_v=0.0,
+            cmd_omega=omega,
+            reason='station_reached_scanning_local_fov',
+        )
 
     def _advance_waypoint(self) -> None:
         self._current_wp_idx = (self._current_wp_idx + 1) % len(self.config.patrol_waypoints)
@@ -614,17 +705,17 @@ class MissionStateMachine:
         self._active_target_map = None
         self._approach_started = False
         self._detection_elapsed = 0.0
-        if inp.robot_pose_map is not None:
+        if not self.using_nbv_exploration and inp.robot_pose_map is not None:
             wp = self.current_waypoint
             if math.hypot(inp.robot_pose_map.x - wp.x, inp.robot_pose_map.y - wp.y) <= 1.0:
                 self._advance_waypoint()
 
         self._transition(MissionState.PATRULHA, SubPhase.PATROL_NAVIGATING)
-        self._patrol_goal_dispatched = True
+        goal = self._dispatch_patrol_goal(inp)
         return MissionOutput(
             state=self._state,
             sub_phase=self._sub_phase,
-            send_nav_goal=self.current_waypoint,
+            send_nav_goal=goal,
             approach_set_enabled=False,
             release_vacuum=True,
             reason=reason,
@@ -680,21 +771,43 @@ class MissionStateMachine:
         if self._state == MissionState.PATRULHA:
             if self._sub_phase == SubPhase.WAIT_READY:
                 if not inp.nav_ready or not inp.localization_ready:
+                    self._map_wait_elapsed = 0.0
                     return MissionOutput(
                         state=self._state,
                         sub_phase=self._sub_phase,
                         reason='waiting_nav_and_localization',
                     )
+                if (
+                    self._explorer is not None
+                    and cfg.exploration_mode == 'nbv_coverage'
+                    and not self._explorer.is_ready
+                    and self._map_wait_elapsed < cfg.map_wait_timeout_sec
+                ):
+                    self._map_wait_elapsed += dt
+                    return MissionOutput(
+                        state=self._state,
+                        sub_phase=self._sub_phase,
+                        reason='waiting_exploration_map',
+                    )
+                self._map_wait_elapsed = 0.0
                 self._transition(MissionState.PATRULHA, SubPhase.PATROL_NAVIGATING)
-                self._patrol_goal_dispatched = True
+                goal = self._dispatch_patrol_goal(inp)
                 return MissionOutput(
                     state=self._state,
                     sub_phase=self._sub_phase,
-                    send_nav_goal=self.current_waypoint,
-                    reason='patrol_started',
+                    send_nav_goal=goal,
+                    reason=(
+                        'patrol_started_nbv'
+                        if self.using_nbv_exploration
+                        else 'patrol_started'
+                    ),
                 )
 
-            if self._sub_phase in (SubPhase.PATROL_NAVIGATING, SubPhase.PATROL_DWELLING):
+            if self._sub_phase in (
+                SubPhase.PATROL_NAVIGATING,
+                SubPhase.PATROL_DWELLING,
+                SubPhase.PATROL_SCANNING,
+            ):
                 if inp.now_sec >= self._cooldown_until_sec and self.is_candidate_valid(
                     inp.part_candidate, inp.now_sec
                 ):
@@ -703,7 +816,8 @@ class MissionStateMachine:
                     if self._detection_elapsed >= cfg.detection_confirm_sec:
                         self._active_target_map = inp.part_candidate.point_map
                         self._detection_elapsed = 0.0
-                        need_cancel = inp.nav_status in (
+                        was_scanning = self._sub_phase == SubPhase.PATROL_SCANNING
+                        need_cancel = (not was_scanning) and inp.nav_status in (
                             NavStatus.ACTIVE,
                             NavStatus.CANCELING,
                         )
@@ -713,8 +827,15 @@ class MissionStateMachine:
                         return MissionOutput(
                             state=self._state,
                             sub_phase=self._sub_phase,
+                            publish_cmd_vel=was_scanning,
+                            cmd_v=0.0,
+                            cmd_omega=0.0,
                             cancel_nav_goal=need_cancel,
-                            reason='part_detected_stopping_nav2',
+                            reason=(
+                                'part_detected_stopping_scan'
+                                if was_scanning
+                                else 'part_detected_stopping_nav2'
+                            ),
                         )
                 else:
                     self._detection_elapsed = 0.0
@@ -731,26 +852,51 @@ class MissionStateMachine:
                             reason='waiting_nav_retry_delay',
                         )
                     self._sub_elapsed = 0.0
-                    self._patrol_goal_dispatched = True
+                    goal = self._dispatch_patrol_goal(inp)
                     return MissionOutput(
                         state=self._state,
                         sub_phase=self._sub_phase,
-                        send_nav_goal=self.current_waypoint,
+                        send_nav_goal=goal,
                         reason='sending_patrol_waypoint_after_delay',
                     )
 
                 if not self._patrol_goal_dispatched:
                     self._sub_elapsed = 0.0
-                    self._patrol_goal_dispatched = True
+                    goal = self._dispatch_patrol_goal(inp)
                     return MissionOutput(
                         state=self._state,
                         sub_phase=self._sub_phase,
-                        send_nav_goal=self.current_waypoint,
+                        send_nav_goal=goal,
                         reason='sending_patrol_waypoint',
                     )
 
                 if inp.nav_status == NavStatus.SUCCEEDED:
                     self._consecutive_nav_failures = 0
+                    if self.using_nbv_exploration:
+                        assert self._explorer is not None
+                        if inp.robot_pose_map is not None:
+                            unseen, turn_sign = self._explorer.local_unseen_info(
+                                inp.robot_pose_map
+                            )
+                            clear_ok = (
+                                inp.min_obstacle_dist is None
+                                or inp.min_obstacle_dist >= cfg.scan_min_wall_clearance_m
+                            )
+                            if (
+                                unseen >= cfg.scan_min_local_unseen_cells
+                                and clear_ok
+                            ):
+                                return self._start_patrol_scanning(inp, turn_sign)
+
+                        self._sub_elapsed = 0.0
+                        goal = self._dispatch_patrol_goal(inp)
+                        return MissionOutput(
+                            state=self._state,
+                            sub_phase=self._sub_phase,
+                            send_nav_goal=goal,
+                            reason='station_covered_advancing_nbv',
+                        )
+
                     self._transition(MissionState.PATRULHA, SubPhase.PATROL_DWELLING)
                     return MissionOutput(
                         state=self._state,
@@ -764,7 +910,17 @@ class MissionStateMachine:
                 ):
                     need_cancel = inp.nav_status == NavStatus.ACTIVE
                     self._consecutive_nav_failures += 1
-                    self._advance_waypoint()
+                    if self.using_nbv_exploration:
+                        assert self._explorer is not None
+                        active_goal = self._active_patrol_goal
+                        if active_goal is not None:
+                            self._explorer.mark_unreachable(
+                                Point2D(active_goal.x, active_goal.y),
+                                inp.now_sec,
+                                cfg.unreachable_station_ttl_sec,
+                            )
+                    else:
+                        self._advance_waypoint()
                     self._sub_elapsed = 0.0
                     if self._consecutive_nav_failures >= 2:
                         self._patrol_goal_dispatched = False
@@ -775,12 +931,12 @@ class MissionStateMachine:
                             cancel_nav_goal=need_cancel,
                             reason='patrol_goal_failed_backing_off',
                         )
-                    self._patrol_goal_dispatched = True
+                    goal = self._dispatch_patrol_goal(inp)
                     return MissionOutput(
                         state=self._state,
                         sub_phase=self._sub_phase,
                         cancel_nav_goal=need_cancel,
-                        send_nav_goal=self.current_waypoint,
+                        send_nav_goal=goal,
                         reason='patrol_goal_aborted_advancing',
                     )
 
@@ -794,17 +950,70 @@ class MissionStateMachine:
                 if self._sub_elapsed >= cfg.waypoint_dwell_sec:
                     self._advance_waypoint()
                     self._transition(MissionState.PATRULHA, SubPhase.PATROL_NAVIGATING)
-                    self._patrol_goal_dispatched = True
+                    goal = self._dispatch_patrol_goal(inp)
                     return MissionOutput(
                         state=self._state,
                         sub_phase=self._sub_phase,
-                        send_nav_goal=self.current_waypoint,
+                        send_nav_goal=goal,
                         reason='dwell_complete_next_waypoint',
                     )
                 return MissionOutput(
                     state=self._state,
                     sub_phase=self._sub_phase,
                     reason='dwelling_scanning_room',
+                )
+
+            if self._sub_phase == SubPhase.PATROL_SCANNING:
+                omega = self._scan_turn_sign * abs(cfg.scan_angular_vel_rad_s)
+                cur_yaw = self._current_yaw_for_scan(inp)
+                if cur_yaw is not None and self._scan_last_yaw is not None:
+                    self._scan_accumulated_rad += abs(
+                        normalize_angle(cur_yaw - self._scan_last_yaw)
+                    )
+                else:
+                    self._scan_accumulated_rad += abs(omega) * dt
+                self._scan_last_yaw = cur_yaw
+
+                stop_reason = ''
+                max_scan_time = (
+                    cfg.scan_max_angle_rad
+                    / max(0.1, abs(cfg.scan_angular_vel_rad_s))
+                ) + 2.0
+                if (
+                    inp.min_obstacle_dist is not None
+                    and inp.min_obstacle_dist < cfg.scan_min_wall_clearance_m
+                ):
+                    stop_reason = 'scan_wall_clearance_guard'
+                elif self._scan_accumulated_rad >= cfg.scan_max_angle_rad:
+                    stop_reason = 'scan_full_rotation_complete'
+                elif self._sub_elapsed >= max_scan_time:
+                    stop_reason = 'scan_timeout_complete'
+                elif self.using_nbv_exploration and inp.robot_pose_map is not None:
+                    assert self._explorer is not None
+                    unseen, _ = self._explorer.local_unseen_info(inp.robot_pose_map)
+                    if unseen < cfg.scan_min_local_unseen_cells:
+                        stop_reason = 'scan_local_area_covered'
+
+                if stop_reason:
+                    self._transition(MissionState.PATRULHA, SubPhase.PATROL_NAVIGATING)
+                    goal = self._dispatch_patrol_goal(inp)
+                    return MissionOutput(
+                        state=self._state,
+                        sub_phase=self._sub_phase,
+                        publish_cmd_vel=True,
+                        cmd_v=0.0,
+                        cmd_omega=0.0,
+                        send_nav_goal=goal,
+                        reason=stop_reason,
+                    )
+
+                return MissionOutput(
+                    state=self._state,
+                    sub_phase=self._sub_phase,
+                    publish_cmd_vel=True,
+                    cmd_v=0.0,
+                    cmd_omega=omega,
+                    reason='scanning_room_fov',
                 )
 
             if self._sub_phase == SubPhase.STOPPING_FOR_APPROACH:
@@ -1061,12 +1270,12 @@ class MissionStateMachine:
                         )
 
                     self._transition(MissionState.PATRULHA, SubPhase.PATROL_NAVIGATING)
-                    self._patrol_goal_dispatched = True
+                    goal = self._dispatch_patrol_goal(inp)
                     return MissionOutput(
                         state=self._state,
                         sub_phase=self._sub_phase,
                         cancel_nav_goal=need_cancel,
-                        send_nav_goal=self.current_waypoint,
+                        send_nav_goal=goal,
                         release_vacuum=True,
                         reason='transport_pre_entry_aborted',
                     )
@@ -1143,12 +1352,12 @@ class MissionStateMachine:
                         )
 
                     self._transition(MissionState.PATRULHA, SubPhase.PATROL_NAVIGATING)
-                    self._patrol_goal_dispatched = True
+                    goal = self._dispatch_patrol_goal(inp)
                     return MissionOutput(
                         state=self._state,
                         sub_phase=self._sub_phase,
                         cancel_nav_goal=need_cancel,
-                        send_nav_goal=self.current_waypoint,
+                        send_nav_goal=goal,
                         release_vacuum=True,
                         reason='transport_slot_aborted',
                     )
@@ -1220,12 +1429,12 @@ class MissionStateMachine:
                     )
 
                 self._transition(MissionState.PATRULHA, SubPhase.PATROL_NAVIGATING)
-                self._patrol_goal_dispatched = True
+                goal = self._dispatch_patrol_goal(inp)
                 return MissionOutput(
                     state=self._state,
                     sub_phase=self._sub_phase,
                     publish_cmd_vel=False,
-                    send_nav_goal=self.current_waypoint,
+                    send_nav_goal=goal,
                     reason='drop_recovery_resume_patrol',
                 )
 
@@ -1346,12 +1555,12 @@ class MissionStateMachine:
                     self._cooldown_until_sec = inp.now_sec + cfg.post_storage_cooldown_sec
                     self._detection_elapsed = 0.0
                     self._transition(MissionState.PATRULHA, SubPhase.PATROL_NAVIGATING)
-                    self._patrol_goal_dispatched = True
+                    goal = self._dispatch_patrol_goal(inp)
                     return MissionOutput(
                         state=self._state,
                         sub_phase=self._sub_phase,
                         publish_cmd_vel=False,
-                        send_nav_goal=self.current_waypoint,
+                        send_nav_goal=goal,
                         reason='storage_complete_resuming_patrol',
                     )
 

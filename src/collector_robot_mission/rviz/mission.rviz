@@ -263,6 +263,9 @@ Visualization Manager:
       Name: MissionMarkers
       Namespaces:
         blacklist: true
+        exploration_coverage: true
+        exploration_stations: true
+        exploration_target: true
         mission_state_text: true
         patrol_waypoints: true
         storage_bay: true
