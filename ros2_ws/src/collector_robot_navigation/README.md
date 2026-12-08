@@ -46,7 +46,7 @@ footprint: "[[0.215, 0.055], [0.095, 0.158], [-0.184, 0.158], [-0.184, -0.158], 
   - Com **`inflation_radius = 0.30 m` (`cost_scaling_factor: 5.5`) no `local_costmap`** e **`0.35 m` (`cost_scaling_factor: 4.2`) no `global_costmap`**, respeita-se `circumscribed_radius < inflation_radius`, evita-se a fusão dos halos de inflação no gargalo entre a perna da mesa e a parede norte da `storage_zone` (`~0.78–0.81 m`) e nas 4 portas de `0.90 m`, e preservam-se todos os 9 slots da baia (incluindo `slot_*_right` em `y = 0.45`).
 - **`ObstacleLayer` 2D + `inf_is_valid: true`**: substitui `VoxelLayer` (desnecessário para LiDAR planar 2D) e garante limpeza (*raytracing clearing*) mesmo quando raios atingem `inf` em corredores longos `> 8.0 m`.
 - **`KeepoutFilter` (`maps/keepout_mask.{yaml,pgm}` em `mode: scale` nos dois costmaps)**: bloqueia apenas na camada de navegação as bases baixas (`z ∈ [0.00, 0.04 m]`, `0.56 × 0.56 m`) das duas mesas `cafe_table` / `cafe_table_0` e o vão de `0.35 m` entre elas na sala sudeste (núcleo letal `x ∈ [6.00, 6.70]`, `y ∈ [-3.51, -1.91]`, com margem simétrica em todas as faces) e aplica **halo pré-inflado** (`inscribed_radius = 0.163 m`, `inflation_radius = 0.35 m`, `cost_scaling_factor = 4.2`), compensando o fato de o `KeepoutFilter` executar após a `InflationLayer` no Nav2. Assim, o `NavfnPlanner` centraliza a rota no corredor oeste livre (`x ≈ 5.50`) sem raspar a borda letal e sem disparar `RegulatedPurePursuitController detected collision ahead!`, preservando `collector_house_map.pgm` intacto para o AMCL.
-- **Controlador local `RegulatedPurePursuitController` (RPP) em `3 m × 3 m`**: substitui o DWB por seguimento contínuo com *lookahead* escalado pela velocidade (`0.25–0.45 m`, `lookahead_time: 1.5 s`), giro no eixo antes de avançar quando desalinhado (`use_rotate_to_heading: true`, `allow_reversing: false`, `rotate_to_heading_angular_vel: 0.65 rad/s`), desaceleração automática proporcional à curvatura (`regulated_linear_scaling_min_radius: 0.45 m`) e ao custo inflado (`use_cost_regulated_linear_velocity_scaling: true`, `cost_scaling_dist: 0.30 m`, `inflation_cost_scaling_factor: 5.5`) e verificação de colisão à frente (`use_collision_detection: true`), eliminando travamentos `(0, 0)` em passagens estreitas.
+- **Controlador local `RegulatedPurePursuitController` (RPP) em `3 m × 3 m`**: substitui o DWB por seguimento contínuo com *lookahead* escalado pela velocidade (`lookahead_dist: 0.42 m`, faixa `0.28–0.55 m`, `lookahead_time: 1.5 s`), giro no eixo antes de avançar quando desalinhado (`use_rotate_to_heading: true`, `rotate_to_heading_min_angle: 1.30 rad`, `allow_reversing: false`, `rotate_to_heading_angular_vel: 0.65 rad/s`), desaceleração automática proporcional à curvatura (`regulated_linear_scaling_min_radius: 0.45 m`, `min_speed: 0.10 m/s`) e ao custo inflado (`use_cost_regulated_linear_velocity_scaling: true`, `cost_scaling_dist: 0.30 m`, `inflation_cost_scaling_factor: 5.5`) e verificação de colisão à frente (`use_collision_detection: true`, `max_allowed_time_to_collision_up_to_carrot: 1.0 s`), eliminando travamentos `(0, 0)` em passagens estreitas.
 
 ### 2.3. Velocidades/Acelerações Suaves, Recovery e Hand-off para o `approach_controller`
 - Como as peças têm `0.05 kg` presas via `libgazebo_ros_vacuum_gripper.so` (`max_distance = 0.10 m`), acelerações bruscas no ODE podem gerar desacoplamento em curvas.
@@ -56,6 +56,22 @@ footprint: "[[0.215, 0.055], [0.095, 0.158], [-0.184, 0.158], [-0.184, -0.158], 
 - **`progress_checker` (`required_movement_radius: 0.25 m`, `movement_time_allowance: 8.0 s`)**: evita falsos disparos em giros completos de `180°` e mantém resposta rápida de *recovery* se necessário.
 - **`velocity_timeout: 0.25 s`**: ao cancelar a meta do Nav2 no hand-off de `PATRULHA -> APROXIMACAO_OBJETO`, casa com `stop_settle_sec: 0.25` do `/mission_controller` e libera `/cmd_vel` rapidamente para o `approach_controller`.
 
+### 2.4. Resumo de Nós e Configurações (`nav2_params.yaml`, `mapper_params_online_async.yaml` e `maps/`)
+
+| Nó / Servidor | Config / Arquivo | Parâmetros Principais e Motivo |
+| :--- | :--- | :--- |
+| **`slam_toolbox`** | `mapper_params_online_async.yaml` | `CeresSolver` (`SPARSE_NORMAL_CHOLESKY`, `LEVENBERG_MARQUARDT`), `resolution: 0.05 m`, `0.12–8.0 m`, `minimum_travel_distance/heading: 0.20`, `do_loop_closing: true` (`3.5 m`). Gera o mapa `299 × 210` px (`14.95 × 10.50 m`, origem `[-7.5, -5.26]`, `mode: trinary`). |
+| **`amcl`** | `nav2_params.yaml` | `DifferentialMotionModel`, `likelihood_field`, `500–2000` partículas, `max_beams: 90`, `update_min_d/a: 0.10`, `transform_tolerance: 1.0 s`, `set_initial_pose: true` em `(-2.0, 0.8, 0.0)`. |
+| **`map_server`** | `collector_house_map.yaml` | Publica `/map` estático fiel ao LiDAR (`occupied_thresh: 0.65`, `free_thresh: 0.25`) para AMCL, `global_costmap` e explorador NBV. |
+| **`filter_mask_server` + `costmap_filter_info_server`** | `keepout_mask.yaml` (`type: 0`, `mode: scale`) | Publicam `/keepout_filter_mask` e `/costmap_filter_info` (gerenciados por `lifecycle_manager_costmap_filters`) para bloquear as bases baixas das `cafe_table` sem adulterar o mapa do AMCL. |
+| **`planner_server`** | `NavfnPlanner` (`10 Hz`) | `use_astar: true`, `tolerance: 0.25 m`, `allow_unknown: true` — rotas globais mais rápidas e diretas que Dijkstra puro nos corredores da casa. |
+| **`smoother_server`** | `SimpleSmoother` | `max_its: 1000`, `do_refinement: true` — suaviza quinas da grade de `5 cm` antes do seguimento pelo RPP. |
+| **`controller_server`** | `RegulatedPurePursuitController` (`20 Hz`) | `xy_goal_tolerance: 0.15 m`, `yaw_goal_tolerance: 0.20 rad`, `desired_linear_vel: 0.22 m/s`, `lookahead: 0.28–0.55 m` — tolerância folgada para navegação global (precisão milimétrica fica no `/approach_controller`). |
+| **`local_costmap` / `global_costmap`** | `ObstacleLayer` + `InflationLayer` + `KeepoutFilter` | Local: janela móvel `3 × 3 m` em `odom` (`5 Hz`, inflação `0.30 m`, fator `5.5`). Global: `map` (`1 Hz`, `StaticLayer`, inflação `0.35 m`, fator `4.2`). Ambos com `raytrace_max_range: 6.5 m`, `obstacle_max_range: 5.5 m`, `inf_is_valid: true`. |
+| **`velocity_smoother`** | `nav2_params.yaml` (`20 Hz`) | `OPEN_LOOP`, `scale_velocities: true`, `max_velocity: [0.22, 0.0, 0.70]`, `max_accel: [0.45, 0.0, 0.90]`, `velocity_timeout: 0.25 s` — protege o vácuo contra solavancos e garante hand-off limpo. |
+| **`behavior_server`** | `nav2_params.yaml` (`10 Hz`) | Plugins `spin`, `backup`, `drive_on_heading`, `assisted_teleop`, `wait` com `max_rotational_vel: 0.60 rad/s` e `rotational_acc_lim: 0.80 rad/s²` (recuperação suave sem soltar a peça). |
+| **`bt_navigator`** | `nav2_params.yaml` | Expõe a action `/navigate_to_pose` consumida pelo `/mission_controller` (`bt_loop_duration: 10 ms`, `default_server_timeout: 20 s`). |
+
 ---
 
 ## 3. Build e Uso
@@ -63,9 +79,9 @@ footprint: "[[0.215, 0.055], [0.095, 0.158], [-0.184, 0.158], [-0.184, -0.158], 
 ### 3.1. Compilação
 ```bash
 source /opt/ros/humble/setup.bash
-cd "/home/vinicius/Documents/utfpr/Disciplinas/Periodo_8/Robotica Movel/projeto_final"
+cd ros2_ws   # a partir da raiz do projeto
 colcon build --symlink-install --packages-select collector_robot_navigation
-source "install/setup.bash"
+source install/setup.bash
 ```
 
 > **Recomendação de DDS e Composição (`use_composition:=True`)**: o `navigation.launch.py` utiliza `use_composition:=True` por padrão (igual ao `bringup_launch.py` oficial do Nav2), executando os nós da stack em um único `component_container_isolated` (`nav2_container`), o que funciona de forma confiável com o RMW padrão do ROS 2 Humble (`rmw_fastrtps_cpp`). Evite combinar `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` com `ROS_LOCALHOST_ONLY=1` na interface `lo` (sem multicast), pois foram observadas perdas intermitentes de mensagens `BestEffort` em `/scan` recebidas por `amcl` e `local_costmap` dentro do `nav2_container`.

@@ -69,7 +69,28 @@ O `approach_controller` aceita `input_mode = "auto"` (tenta TF2 primeiro e usa o
 
 ---
 
-## 4. Compilação e Testes
+## 4. Configurações e Escolhas Técnicas (`config/approach_controller.yaml`)
+
+| Grupo / Parâmetro | Valor | Motivo da Escolha |
+| :--- | :--- | :--- |
+| `control_rate_hz` / `auto_start` | `25.0 Hz` / `false` | Malha rápida o suficiente para frenagem precisa sem sobrecarregar CPU; `auto_start: false` garante que o nó aguarde liberação exclusiva do `/mission_controller` (em testes isolados via `vision_approach.launch.py`, é sobrescrito para `true`). |
+| `input_mode` / `target_timeout_sec` | `"auto"` / `0.5 s` | Usa TF2 (`part_frame`) como fonte principal com fallback automático para `/detected_part/pose`, tolerando breves oscilações de entrega sem atuar com pose antiga. |
+| `gripper_offset_x` / `suction_standoff_x` / `min_safe_x` | `0.165 m` / `0.018 m` / `0.172 m` | Define `x_target = 0.183 m`, preservando `1,6 cm` de folga além da zona de colisão rígida (`<= 0.167 m`) e garantindo distância 3D nominal de `1,9 cm` (dentro dos `<= 3 cm` da especificação e `0.10 m` do vácuo). |
+| `x_tolerance`, `y_tolerance`, `yaw_tolerance` | `0.006 m`, `0.010 m`, `0.08 rad` | Mantém o erro euclidiano 3D final consistentemente abaixo de `3 cm` mesmo sob ruído visual e drift residual de odometria nos últimos centímetros. |
+| `align_enter_rad` / `align_exit_rad` | `0.14 rad` / `0.05 rad` | Histerese angular (~`8°` / `2,9°`) que impede oscilações rápidas `ALIGN <-> APPROACH` e mantém a peça centralizada no HFOV de `60°` da câmera. |
+| `kp_linear`, `kp_angular`, `max_linear_vel_{far,near,final}` | `0.55`, `1.60`, `0.14 -> 0.05 -> 0.04 m/s` | Escalonamento linear entre `far_distance_x = 0.55 m` e `near_distance_x = 0.32 m`, combinado ao limite de frenagem `sqrt(2 * a_max * e_x)`, eliminando *overshoot* sobre a peça. |
+| `min_linear_vel`, `min_angular_vel`, `max_reverse_vel` | `0.015 m/s`, `0.06 rad/s`, `0.04 m/s` | Patamares mínimos vencem atrito estático no ODE; ré limitada permite correção fina caso ultrapasse `x_target` por milímetros. |
+| `max_linear_accel` / `max_angular_accel` | `0.25 m/s²` / `1.20 rad/s²` | Limitador de rampa (*slew-rate*) que evita solavancos, reduz erro de odometria e impede arremesso da peça leve (`0.05 kg`). |
+| `enable_odom_lock`, `lock_distance_x`, `lock_dropout_distance_x` | `true`, `0.260 m`, `0.32 m` | Trava a pose no frame fixo `odom` antes da auto-oclusão pelo disco da ventosa (`~0.245–0.255 m`, inclusive cubo a `45°`), guiando os últimos `~7,7 cm` puramente por odometria. |
+| `min_clean_samples`, `ema_alpha`, `max_jump_m`, `jump_confirm_frames` | `3`, `0.35`, `0.15 m`, `3` | Suaviza ruído no frame fixo `odom` e bloqueia saltos espúrios de detecção exigindo 3 leituras consistentes para aceitar mudança abrupta de alvo. |
+| `close_backoff_x`, `close_lateral_backoff_y`, `backoff_distance_m`, `backoff_speed` | `0.24 m`, `0.030 m`, `0.14 m`, `0.06 m/s` | Se aproximar demais com desalinhamento lateral crítico ou falhar no vácuo, recua em linha reta para realinhar sem varrer a peça com a lateral da ventosa. |
+| `settle_duration_sec`, `settle_v_thresh`, `settle_w_thresh`, `catch_timeout_sec`, `grasp_confirm_sec` | `0.30 s`, `0.008 m/s`, `0.015 rad/s`, `1.80 s`, `0.25 s` | Confirma repouso completo antes de acionar `/vacuum_gripper/switch(true)` e exige confirmação contínua de `grasping = true` para evitar falso positivo momentâneo. |
+| `enable_scan_safety`, `safety_corridor_half_width_m`, `front_obstacle_stop_x_bf`, `rear_obstacle_stop_dist_bf`, `max_front_obstacle_retries` | `true`, `0.175 m`, `0.25 m`, `0.24 m`, `1` | Corredor frontal/traseiro no `/scan` (`z = 0.155 m`, invisível às peças): impede colisão com paredes próximas a peças periféricas e devolve o robô fora da célula letal (`0.22 m`) do `local_costmap` antes de encerrar em `FAILED`. |
+| `wait_target_timeout_sec`, `target_loss_grace_sec`, `final_lock_timeout_sec`, `max_retries` | `6.0 s`, `1.0 s`, `8.0 s`, `3` | Limites determinísticos de tempo e tentativas para evitar travamentos indefinidos no controle fino e permitir devolução rápida à FSM global. |
+
+---
+
+## 5. Compilação e Testes
 
 ### Testes Unitários e Simulação em Malha Fechada (sem Gazebo)
 ```bash
@@ -79,7 +100,7 @@ PYTHONPATH="src/collector_robot_control" python3 -m pytest src/collector_robot_c
 ### Build ROS 2 Humble
 ```bash
 source /opt/ros/humble/setup.bash
-cd "/home/vinicius/Documents/utfpr/Disciplinas/Periodo_8/Robotica Movel/projeto_final"
+cd ros2_ws   # a partir da raiz do projeto
 colcon build --symlink-install --packages-select collector_robot_sim collector_robot_vision collector_robot_control
 source install/setup.bash
 ```

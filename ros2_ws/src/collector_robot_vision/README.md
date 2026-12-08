@@ -31,13 +31,33 @@ Pacote ROS 2 Humble responsavel pela deteccao de pecas coletaveis no solo e publ
 
 > **Nota sobre buffer UDP e CycloneDDS**: no Linux padrao (`net.core.rmem_max` ~208 KB), cada imagem `640x480x3` (~921 KB) e fragmentada em varios pacotes UDP. Por isso a entrada usa `RELIABLE` + `KEEP_LAST(1)` (evitando descarte total de frames por perda de 1 fragmento sem acumular fila) e os topicos `/vision/debug_image` e `/vision/mask` sao publicados com `depth=1` e limitados a `5.0 Hz` (`debug_publish_rate_hz`) para evitar saturacao de banda / backpressure na interface `lo` com RViz2 + Nav2.
 
+## Configuracoes e Escolhas Tecnicas (`config/vision_params.yaml`)
+
+| Grupo / Parametro | Valor | Motivo da Escolha |
+| :--- | :--- | :--- |
+| `image_qos_reliability` / `image_qos_depth` | `"reliable"` / `1` | Evita perda completa de frames `640×480×3` (~921 KB) por fragmentacao UDP no buffer padrao do kernel sem acumular fila nem atraso temporal. |
+| `process_rate_hz` / `debug_publish_rate_hz` | `15.0 Hz` / `5.0 Hz` | Decima a camera de `30 Hz` para manter CPU livre para Gazebo + Nav2 + AMCL, e limita imagens de debug/mascara para nao saturar o RViz2/DDS. |
+| `frame_watchdog_timeout_sec` | `3.0 s` | Monitora em relogio monotonico se o stream `/camera/image_raw` travou sob carga de rede/DDS. |
+| `hsv_red_*` | `H: [0..4] U [176..179]`, `S >= 208`, `V >= 80` | Recalibrado sobre os materiais SDF reais sob iluminacao do Gazebo: reduz ativacao na textura `Gazebo/Bricks` (`S ~ 150–190`) de `23,55%` para `0,14%` (0 falsos positivos). |
+| `hsv_green_*` | `H: [50..74]`, `S >= 190`, `V >= 75` | Separa os cilindros verdes (`V ~ 86–247`) das lixeiras verde-escuras `first_2015_trash_can` (`V ~ 23–49`). |
+| `hsv_blue_*` | `H: [110..126]`, `S >= 190`, `V >= 75` | Cobre os cubos azuis (`H ~ 116–117`, `S ~ 219–242`) evitando tons neutros/sombreados. |
+| `blur_kernel_size`, `morph_open/close_kernel` | `3`, `5`, `5` | Suaviza ruido de borda e remove *speckles* e pequenos furos antes da extracao de contornos. |
+| `min_area_px` / `max_area_px`, `min_solidity`, `aspect_ratio` | `80..120000`, `>= 0.65`, `0.35..2.80` | Retem formas compactas compativeis com cubos/cilindros sob perspectiva inclinada, descartando reflexos alongados e ruido isolado. |
+| `target_plane_z` | `0.025 m` | Plano medio das pecas de `5 cm` de altura. Projetar no chao (`Z = 0`) com camera a `z = 0.135 m` geraria vies sistematico de `+22,7%` na distancia (`0.135 / 0.110`). |
+| `min_range_m` / `max_range_m` | `0.08..2.50 m` | Limita projecoes ao alcance util da camera inclinada (onde a resolucao angular ainda garante erro milimetrico). |
+| `min/max_physical_size_m`, `min_max_physical_dim_m` | `0.015..0.110 m`, `>= 0.020 m` | Um cubo de `5 cm` girado a `45°` mede ate `~0.083 m`; limitar em `0.110 m` rejeita grandes manchas coloridas ao fundo. |
+| `roi_top/bottom/left/right_ratio` | `0.0..1.0` (imagem inteira) | Nao corta o topo da imagem porque `part_red_1` no spawn (`x ≈ 0.90 m`) projeta perto da borda superior (`v ≈ 25 px`). |
+| `enable_lidar_obstacle_filter`, `lidar_obstacle_margin_m`, `lidar_angular_window_rad` | `true`, `0.06 m`, `0.06 rad` | Como o LiDAR (`z = 0.155 m`) passa acima das pecas (`0.05 m`) e enxerga paredes/moveis, qualquer candidato com `r_cand >= r_lidar - 0.06 m` e descartado (fallback visual se `/scan` expirar em `1.0 s`). |
+| `min_confirm_frames`, `ema_alpha`, `hysteresis_bonus_m`, `max_track_jump_m` | `3`, `0.85`, `0.05 m`, `0.20 m` | Confirma o alvo em 3 frames, evita troca oscilatoria entre pecas proximas e usa EMA leve (`0.85`) em `base_footprint` para nao introduzir atraso de fase durante curvas/avanco (a suavizacao principal ocorre no frame fixo `odom` do `approach_controller`). |
+| `max_lost_sec`, `ignore_when_grasping` | `0.25 s`, `true` | Mantem estado `HOLDING` em perdas breves sem republicar pose/TF congelada (nao contamina o filtro `odom`) e suprime deteccoes durante transporte com peca acoplada. |
+
 ## Build, Testes e Execucao
 
 ```bash
 source /opt/ros/humble/setup.bash
-cd "/home/vinicius/Documents/utfpr/Disciplinas/Periodo_8/Robotica Movel/projeto_final"
+cd ros2_ws   # a partir da raiz do projeto
 colcon build --symlink-install
-source "install/setup.bash"
+source install/setup.bash
 
 # Testes unitarios (sem precisar abrir o Gazebo)
 pytest src/collector_robot_vision/test/test_vision_pipeline.py -v
