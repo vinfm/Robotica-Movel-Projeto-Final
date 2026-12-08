@@ -26,6 +26,7 @@ projeto_final/
 ├── docs/                          # Documentação técnica unificada e especificação
 ├── evidencias/                    # Logs, mapa/keepout PNG, rosgraph e árvores TF2
 ├── overleaf/                      # Artigo em formato IEEE (src.tex + figuras)
+├── scripts/                       # Automação da coleta de evidências (coletar_evidencias.sh)
 └── ros2_ws/
     └── src/
         ├── collector_robot_common/      # geometry.py, launch_utils.py, test_common.py

@@ -38,6 +38,7 @@ cmake_install.cmake
 
 # Logs, core dumps and temporary files
 *.log
+!evidencias/pytest_76.log
 /core
 core.[0-9]*
 *.swp
@@ -53,6 +54,3 @@ core.[0-9]*
 Thumbs.db
 .env
 .env.local
-
-# Local notes and non-project documents
-extras
