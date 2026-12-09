@@ -174,9 +174,9 @@ Muitos parâmetros de um YAML foram escolhidos em função direta da geometria o
 
 ### 6.2. Requisitos Críticos de Sistema
 1. **`tf2 >= 0.25.24`:** corrige regressão de *ABBA deadlock* (`ros2/geometry2#995`) presente na `0.25.23` que congela `amcl` e `local_costmap` com `Transform data too old`.
-2. **CycloneDDS + `ROS_LOCALHOST_ONLY=1`:** habilitar *multicast* em `lo` (`sudo ip link set lo multicast on`) e ampliar buffers UDP (`net.core.rmem_max=26214400`, `net.core.rmem_default=8388608`) para suportar frames RGB de `~921 KB` sem perda de pacotes `BestEffort` em `/scan`; nessa configuração, usar `use_composition:=False`.
+2. **CycloneDDS + `ROS_LOCALHOST_ONLY=1`:** habilitar *multicast* em `lo` (`sudo ip link set lo multicast on`) e ampliar buffers UDP (`net.core.rmem_max=26214400`, `net.core.rmem_default=8388608`) após cada reboot (ou de forma persistente via `/etc/sysctl.d/` + `systemd`, conforme Seção 4 do [README principal](../README.md#4-pré-requisitos-de-ambiente-ros-2-humble--dds--tf2)). Sem `MULTICAST` em `lo`, o CycloneDDS cai no teto de ~10 participantes (`MaxAutoParticipantIndex`), derrubando `map_server` e travando `lifecycle_manager_localization` em `Waiting for service map_server/get_state...`, enquanto `use_composition:=True` em CycloneDDS sem *multicast* apresentou perdas de `/scan` (`BestEffort`) no `nav2_container`. Sem `sudo`, as alternativas são rodar com `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` + `use_composition:=True` ou ampliar `MaxAutoParticipantIndex` via `CYCLONEDDS_URI` (com a limitação de não alterar `net.core.rmem_max` no kernel).
 3. **`PYTHONNOUSERSITE=1`:** já embutido em `vision.launch.py` e recomendado ao rodar `rqt_graph` ou `pytest` para isolar `cv_bridge`/OpenCV de pacotes `numpy>=2` ou `pydot` instalados em `~/.local`.
-4. **Caminhos com espaço:** `simulation.launch.py` expande o Xacro via API Python (`xacro.process_file`) para funcionar normalmente em caminhos que contenham espaços.
+4. **Limpeza de processos, ambiente Snap e caminhos com espaço:** encerrar processos residuais (`gzserver`/Nav2 + `ros2 daemon stop`) após interrupções abruptas; `clean_snap_env()` sanitiza variáveis `/snap/*` para o RViz2 e `simulation.launch.py` expande o Xacro via API Python (`xacro.process_file`) para funcionar em caminhos com espaços.
 
 ---
 

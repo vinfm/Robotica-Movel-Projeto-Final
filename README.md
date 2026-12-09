@@ -26,7 +26,7 @@ projeto_final/
 ├── docs/                          # Documentação técnica unificada e especificação
 ├── evidencias/                    # Logs, mapa/keepout PNG, rosgraph e árvores TF2
 ├── overleaf/                      # Artigo em formato IEEE (src.tex + figuras)
-├── scripts/                       # Automação da coleta de evidências (coletar_evidencias.sh)
+├── scripts/                       # Scripts de preparo, execução e coleta (configurar_ambiente.sh, executar_missao.sh, coletar_evidencias.sh)
 └── ros2_ws/
     └── src/
         ├── collector_robot_common/      # geometry.py, launch_utils.py, test_common.py
@@ -138,17 +138,70 @@ map                                 (publicado por amcl / slam_toolbox)
      sudo apt update
      sudo apt install --only-upgrade $(dpkg-query -W -f='${Package} ' 'ros-humble-tf2*' 'ros-humble-nav2*')
      ```
-2. **CycloneDDS (`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`) com `ROS_LOCALHOST_ONLY=1`:**
-   - Para evitar limite de participantes na interface `lo` e descarte de frames RGB (`~921 KB` por imagem) sobre buffers UDP padrão de `208 KB`, habilite *multicast* em `lo` e amplie os buffers UDP antes de lançar a simulação completa:
+2. **CycloneDDS (`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`) com `ROS_LOCALHOST_ONLY=1` (obrigatório após cada reinicialização do sistema, salvo configuração persistente abaixo):**
+   - Os ajustes abaixo **não persistem entre reinicializações do Linux** (`lo` volta sem a flag `MULTICAST` e `net.core.rmem_max`/`rmem_default` retornam ao padrão de `212992` bytes / `~208 KB`).
+   - **Por que o padrão falha:** sem `MULTICAST` em `lo`, o CycloneDDS em modo *localhost* cai no limite padrão de **~10 participantes DDS** (`MaxAutoParticipantIndex`). Ao executar `full_mission.launch.py use_composition:=False` (que sobe ~20 nós separados), `map_server` e nós subsequentes (`behavior_server`, `bt_navigator`, `filter_mask_server`, `rviz2`, `mission_controller`) encerram imediatamente na inicialização, deixando o `lifecycle_manager_localization` preso indefinidamente em `Waiting for service map_server/get_state...` (exigindo até `SIGKILL` ao pressionar `Ctrl+C`). Além disso, buffers UDP de `208 KB` causam descarte de frames RGB (`~921 KB` por imagem), e combinar `use_composition:=True` com CycloneDDS + `ROS_LOCALHOST_ONLY=1` sem *multicast* provocou perdas intermitentes de `/scan` (`BestEffort`) dentro do `nav2_container` (com o RMW padrão do Humble, `rmw_fastrtps_cpp`, `use_composition:=True` funciona nativamente, ainda se beneficiando de `rmem_max` ampliado para a câmera).
+   - **Aplicar temporariamente na sessão atual** (e reiniciar o daemon para não reter slots residuais):
      ```bash
      sudo ip link set lo multicast on
      sudo sysctl -w net.core.rmem_max=26214400 net.core.rmem_default=8388608
+     ros2 daemon stop
      ```
+   - **Verificar se os ajustes estão ativos:**
+     ```bash
+     ip link show lo | grep MULTICAST
+     sysctl net.core.rmem_max net.core.rmem_default
+     ```
+     *(Esperado: flag `MULTICAST` presente em `lo`, `net.core.rmem_max = 26214400` e `net.core.rmem_default = 8388608`. O script [`scripts/coletar_evidencias.sh`](scripts/coletar_evidencias.sh) verifica e aplica esses comandos automaticamente no modo `--run`.)*
+   - **Opcional — deixar pré-setado (persistente entre reinicializações no Ubuntu):**
+     *(Ou execute diretamente `./scripts/configurar_ambiente.sh --persist` a partir da raiz do projeto; use `--check` apenas para validar o estado atual.)*
+     ```bash
+     # 1) Buffers UDP persistentes via sysctl.d
+     sudo tee /etc/sysctl.d/99-ros2-cyclonedds.conf <<'EOF'
+     net.core.rmem_max=26214400
+     net.core.rmem_default=8388608
+     EOF
+     sudo sysctl --system
+
+     # 2) Multicast na interface lo no boot via systemd
+     sudo tee /etc/systemd/system/lo-multicast.service <<'EOF'
+     [Unit]
+     Description=Enable multicast on loopback for ROS 2 CycloneDDS
+     After=network-pre.target
+
+     [Service]
+     Type=oneshot
+     ExecStart=/usr/sbin/ip link set lo multicast on
+     RemainAfterExit=yes
+
+     [Install]
+     WantedBy=multi-user.target
+     EOF
+     sudo systemctl enable --now lo-multicast.service
+     ```
+   - **Alternativas sem `sudo` (quando não houver permissão de administrador na máquina):**
+     - *FastDDS (`rmw_fastrtps_cpp`, padrão do Humble) com composição:* evita o teto de ~10 participantes do CycloneDDS na `lo` e funciona com `nav2_container`:
+       ```bash
+       RMW_IMPLEMENTATION=rmw_fastrtps_cpp ros2 launch collector_robot_mission full_mission.launch.py use_composition:=True
+       ```
+     - *CycloneDDS via `CYCLONEDDS_URI` (aumentando `MaxAutoParticipantIndex`):* evita o encerramento de `map_server` e nós subsequentes mesmo com `lo` sem `MULTICAST`:
+       ```bash
+       export CYCLONEDDS_URI='<CycloneDDS><Domain><Discovery><MaxAutoParticipantIndex>64</MaxAutoParticipantIndex></Discovery></Domain></CycloneDDS>'
+       ros2 launch collector_robot_mission full_mission.launch.py use_composition:=False
+       ```
+     - *Limitação das alternativas sem `sudo`:* nenhuma delas altera `net.core.rmem_max` no kernel Linux (logo, com o buffer padrão de `208 KB` ainda pode haver descarte ocasional de frames RGB de `~921 KB`, e no CycloneDDS em *unicast* o tráfego de descoberta e perdas em `/scan` são maiores do que com `lo multicast on`).
 3. **Conflito de pacotes Python em `~/.local` (`PYTHONNOUSERSITE=1`):**
    - O `/vision_node` em [`vision.launch.py`](ros2_ws/src/collector_robot_vision/launch/vision.launch.py) já executa com `PYTHONNOUSERSITE=1`. Para rodar o `rqt_graph` sem conflitos com `pydot`/`pyparsing`/`numpy>=2` locais, utilize:
      ```bash
      PYTHONNOUSERSITE=1 rqt_graph
      ```
+4. **Limpeza de processos residuais, ambiente Snap e caminhos com espaço:**
+   - Se uma execução anterior foi interrompida abruptamente, encerre processos zumbis de Gazebo/Nav2 antes de relançar (evita conflitos de porta no `gzserver` e retenção de participantes DDS):
+     ```bash
+     pkill -9 -f "gzserver|gzclient|component_container|nav2|amcl|controller_server|planner_server|bt_navigator|behavior_server|velocity_smoother|map_server|filter_mask_server|costmap_filter_info_server|rviz2|vision_node|approach_controller|mission_controller|robot_state_publisher" || true
+     ros2 daemon stop || true
+     ```
+   - Os arquivos de launch já sanitizam variáveis `/snap/*` herdadas de editores Snap (`clean_snap_env()` em [`launch_utils.py`](ros2_ws/src/collector_robot_common/collector_robot_common/launch_utils.py)) para não quebrar o RViz2 e expandem o Xacro via API Python para suportar diretórios com espaço no caminho.
 
 ---
 
@@ -177,12 +230,29 @@ PYTHONPATH="src/collector_robot_common:src/collector_robot_vision:src/collector_
     src/collector_robot_mission/test -v
 ```
 
-### Execução Completa da Missão Autônoma (`full_mission.launch.py`)
+### Execução Completa da Missão Autônoma (`executar_missao.sh` / `full_mission.launch.py`)
+
+**Forma recomendada (a partir da raiz do projeto — automatiza build se ausente, preparo de `lo`/UDP, limpeza de processos residuais e encerramento limpo no `Ctrl+C`):**
+```bash
+# Modo padrão (CycloneDDS + preparo automático de lo multicast e buffers UDP)
+./scripts/executar_missao.sh
+
+# Alternativas sem sudo (FastDDS com composição ou CycloneDDS com MaxAutoParticipantIndex=64)
+./scripts/executar_missao.sh --fastdds
+./scripts/executar_missao.sh --no-sudo
+
+# Recompilar antes e repassar argumentos extras ao full_mission.launch.py
+./scripts/executar_missao.sh --build -- gui:=true rviz:=true
+```
+*(Para gravar também logs completos, árvore TF2 e `evidencias/resumo_metricas.txt`, utilize `./scripts/coletar_evidencias.sh --run` — veja [`evidencias/GUIA_COLETA_EVIDENCIAS.md`](evidencias/GUIA_COLETA_EVIDENCIAS.md).)*
+
+**Execução manual (a partir de `ros2_ws/` com o ambiente da Seção 4 já preparado):**
 ```bash
 ros2 launch collector_robot_mission full_mission.launch.py use_composition:=False
 ```
+
 Argumentos úteis de [`full_mission.launch.py`](ros2_ws/src/collector_robot_mission/launch/full_mission.launch.py):
-- `use_composition`: `'True'` (padrão herdado do Nav2) ou `'False'` (executa cada servidor Nav2 em processo separado, recomendado quando `lo` está com multicast ativo).
+- `use_composition`: `'True'` (padrão herdado do Nav2; agrupa os servidores do Nav2 no único contêiner `nav2_container`, reduzindo participantes DDS caso `lo` esteja sem *multicast*, embora os buffers UDP da Seção 4 continuem recomendados para a câmera RGB) ou `'False'` (executa cada servidor Nav2 em processo separado; **requer `lo` com `MULTICAST` ativo conforme a Seção 4**).
 - `gui:=true|false`, `rviz:=true|false`, `rviz_start_delay:=6.0`, `auto_start:=true|false`.
 - `x_pose:=-2.0`, `y_pose:=0.8`, `z_pose:=0.01`, `yaw:=0.0`.
 

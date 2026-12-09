@@ -87,10 +87,15 @@ source install/setup.bash
 ```
 
 ### Execução
-- Bringup completo (Gazebo + Nav2 + Visão + Controle Fino + `/mission_controller` + RViz2):
+- completo (Gazebo + Nav2 + Visão + Controle + `/mission_controller` + RViz2):
   ```bash
-  ros2 launch collector_robot_mission full_mission.launch.py
+  # Com CycloneDDS + ROS_LOCALHOST_ONLY=1 (requer lo com MULTICAST e buffers UDP — veja Seção 4 do README raiz):
+  ros2 launch collector_robot_mission full_mission.launch.py use_composition:=False
+
+  # Alternativa sem sudo usando FastDDS (RMW padrão do Humble) com composição:
+  RMW_IMPLEMENTATION=rmw_fastrtps_cpp ros2 launch collector_robot_mission full_mission.launch.py use_composition:=True
   ```
+  > Consulte a Seção 4 do [README principal](../../../README.md#4-pré-requisitos-de-ambiente-ros-2-humble--dds--tf2) para os comandos de preparo de rede (temporários ou persistentes), alternativa via `CYCLONEDDS_URI` e limpeza de processos residuais.
 - Apenas o nó `/mission_controller` (quando os demais módulos já estiverem rodando):
   ```bash
   ros2 launch collector_robot_mission mission.launch.py rviz:=true
