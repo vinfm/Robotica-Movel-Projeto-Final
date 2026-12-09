@@ -237,6 +237,10 @@ PYTHONPATH="src/collector_robot_common:src/collector_robot_vision:src/collector_
 # Modo padrão (CycloneDDS + preparo automático de lo multicast e buffers UDP)
 ./scripts/executar_missao.sh
 
+# Executar gravando logs e gerando resumo_metricas.txt ao encerrar (padrão: ./evidencias)
+./scripts/executar_missao.sh --metricas
+./scripts/executar_missao.sh --metricas --out ./evidencias_teste
+
 # Alternativas sem sudo (FastDDS com composição ou CycloneDDS com MaxAutoParticipantIndex=64)
 ./scripts/executar_missao.sh --fastdds
 ./scripts/executar_missao.sh --no-sudo
@@ -244,7 +248,7 @@ PYTHONPATH="src/collector_robot_common:src/collector_robot_vision:src/collector_
 # Recompilar antes e repassar argumentos extras ao full_mission.launch.py
 ./scripts/executar_missao.sh --build -- gui:=true rviz:=true
 ```
-*(Para gravar também logs completos, árvore TF2 e `evidencias/resumo_metricas.txt`, utilize `./scripts/coletar_evidencias.sh --run` — veja [`evidencias/GUIA_COLETA_EVIDENCIAS.md`](evidencias/GUIA_COLETA_EVIDENCIAS.md).)*
+*(Para o fluxo completo de evidências — incluindo `pytest`, conversão `.pgm -> .png`, captura automática da árvore TF2, `--auto-stop`, `--timeout` e `--rqt-graph` — utilize `./scripts/coletar_evidencias.sh`, que também aceita `--build`, `--fastdds`, `--no-sudo` e argumentos extras após `--`; veja [`evidencias/GUIA_COLETA_EVIDENCIAS.md`](evidencias/GUIA_COLETA_EVIDENCIAS.md).)*
 
 **Execução manual (a partir de `ros2_ws/` com o ambiente da Seção 4 já preparado):**
 ```bash

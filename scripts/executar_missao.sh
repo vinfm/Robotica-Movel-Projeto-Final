@@ -7,10 +7,13 @@
 #   2. Aplica preparo de rede (lo multicast + sysctl UDP) ou modo sem sudo (--fastdds / --no-sudo)
 #   3. Encerra processos residuais de Gazebo / Nav2 / ROS 2 e reinicia ros2 daemon
 #   4. Faz source de /opt/ros/humble e ros2_ws/install e lança full_mission.launch.py
-#   5. Garante encerramento limpo ao pressionar Ctrl+C (evitando nós zumbis)
+#   5. Com --metricas, grava launch.log, mission_status.log e approach_error.log e
+#      gera resumo_metricas.txt ao encerrar (reutilizando coletar_evidencias.sh --summarize)
+#   6. Garante encerramento limpo ao pressionar Ctrl+C (evitando nós zumbis)
 #
 # Uso:
 #   ./scripts/executar_missao.sh                                 # Padrão (CycloneDDS + preparo de rede)
+#   ./scripts/executar_missao.sh --metricas                      # Executa gravando logs e gera resumo_metricas.txt
 #   ./scripts/executar_missao.sh --fastdds                       # Sem sudo (FastDDS + use_composition:=True)
 #   ./scripts/executar_missao.sh --no-sudo                       # Sem sudo (CycloneDDS com MaxAutoParticipantIndex=64)
 #   ./scripts/executar_missao.sh --build                         # Recompila ros2_ws antes de executar
@@ -28,9 +31,14 @@ RMW_MODE="cyclonedds"  # cyclonedds | fastdds
 ALLOW_SUDO=true
 DO_BUILD=false
 DO_CLEAN=true
+RECORD_METRICS=false
+METRICS_DIR="${PROJECT_ROOT}/evidencias"
 EXTRA_LAUNCH_ARGS=()
 
 LAUNCH_PID=""
+ERR_ECHO_PID=""
+STATUS_ECHO_PID=""
+TAIL_PID=""
 CLEANUP_DONE=false
 
 ROS_STALE_PATTERN="gzserver|gzclient|component_container|nav2|amcl|controller_server|planner_server|bt_navigator|behavior_server|velocity_smoother|map_server|filter_mask_server|costmap_filter_info_server|rviz2|vision_node|approach_controller|mission_controller|robot_state_publisher"
@@ -43,12 +51,16 @@ Opções:
   --cyclonedds    Usa CycloneDDS + use_composition:=False (padrão; configura lo multicast e UDP)
   --fastdds       Usa FastDDS (rmw_fastrtps_cpp) + use_composition:=True (não requer sudo)
   --no-sudo       Não pede sudo; com CycloneDDS aplica CYCLONEDDS_URI (MaxAutoParticipantIndex=64)
+  --metricas      Grava launch.log, mission_status.log e approach_error.log e gera resumo_metricas.txt ao final
+  --out DIR       Diretório de saída das métricas (ativa --metricas; padrão: ./evidencias)
   --build         Executa 'colcon build --symlink-install' em ros2_ws antes de iniciar
   --no-clean      Não encerra processos ROS/Gazebo residuais antes de iniciar
   -h, --help      Exibe esta ajuda
 
 Exemplos:
   ./scripts/executar_missao.sh
+  ./scripts/executar_missao.sh --metricas
+  ./scripts/executar_missao.sh --metricas --out ./evidencias_teste
   ./scripts/executar_missao.sh --fastdds
   ./scripts/executar_missao.sh --no-sudo
   ./scripts/executar_missao.sh --build -- gui:=true rviz:=true
@@ -76,6 +88,20 @@ parse_args() {
       --no-sudo)
         ALLOW_SUDO=false
         shift
+        ;;
+      --metricas)
+        RECORD_METRICS=true
+        shift
+        ;;
+      --out)
+        [[ $# -lt 2 ]] && { log_err "Faltou o caminho após --out"; exit 2; }
+        RECORD_METRICS=true
+        if [[ "$2" = /* ]]; then
+          METRICS_DIR="$2"
+        else
+          METRICS_DIR="${PROJECT_ROOT}/$2"
+        fi
+        shift 2
         ;;
       --build)
         DO_BUILD=true
@@ -196,6 +222,13 @@ cleanup() {
 
   echo ""
   log_info "Encerrando simulação e nós ROS 2..."
+
+  for pid in "${TAIL_PID}" "${STATUS_ECHO_PID}" "${ERR_ECHO_PID}"; do
+    if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
+      kill -TERM "${pid}" 2>/dev/null || true
+    fi
+  done
+
   if [[ -n "${LAUNCH_PID}" ]] && kill -0 "${LAUNCH_PID}" 2>/dev/null; then
     kill -INT "${LAUNCH_PID}" 2>/dev/null || true
     for _ in $(seq 1 16); do
@@ -254,9 +287,32 @@ main() {
   CLEANUP_DONE=false
   trap 'cleanup' INT TERM
 
-  log_info "Iniciando full_mission.launch.py (${launch_args[*]}) com RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION}..."
-  ros2 launch collector_robot_mission full_mission.launch.py "${launch_args[@]}" &
-  LAUNCH_PID=$!
+  if [[ "${RECORD_METRICS}" == true ]]; then
+    mkdir -p "${METRICS_DIR}"
+    local launch_log="${METRICS_DIR}/launch.log"
+    local status_log="${METRICS_DIR}/mission_status.log"
+    local err_log="${METRICS_DIR}/approach_error.log"
+    : > "${launch_log}"
+    : > "${status_log}"
+    : > "${err_log}"
+
+    log_info "Iniciando full_mission.launch.py (${launch_args[*]}, RMW=${RMW_IMPLEMENTATION}) com gravação de métricas em ${METRICS_DIR}/..."
+    ros2 launch collector_robot_mission full_mission.launch.py "${launch_args[@]}" >"${launch_log}" 2>&1 &
+    LAUNCH_PID=$!
+
+    tail -F "${launch_log}" 2>/dev/null &
+    TAIL_PID=$!
+
+    ros2 topic echo /approach_controller/debug_error >"${err_log}" 2>/dev/null &
+    ERR_ECHO_PID=$!
+
+    ros2 topic echo /mission/status >"${status_log}" 2>/dev/null &
+    STATUS_ECHO_PID=$!
+  else
+    log_info "Iniciando full_mission.launch.py (${launch_args[*]}) com RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION}..."
+    ros2 launch collector_robot_mission full_mission.launch.py "${launch_args[@]}" &
+    LAUNCH_PID=$!
+  fi
 
   set +e
   wait "${LAUNCH_PID}"
@@ -265,6 +321,14 @@ main() {
 
   trap - INT TERM
   cleanup
+
+  if [[ "${RECORD_METRICS}" == true ]]; then
+    log_info "Gerando resumo de métricas em ${METRICS_DIR}/resumo_metricas.txt..."
+    "${SCRIPT_DIR}/coletar_evidencias.sh" --summarize --out "${METRICS_DIR}"
+    log_ok "Logs e métricas salvos em ${METRICS_DIR}/"
+    exit 0
+  fi
+
   exit "${rc}"
 }
 

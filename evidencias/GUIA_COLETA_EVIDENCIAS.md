@@ -15,10 +15,12 @@ O script [`scripts/coletar_evidencias.sh`](../scripts/coletar_evidencias.sh) aut
 # Ou por partes:
 ./scripts/coletar_evidencias.sh --offline                        # Apenas Etapa 0 (pytest + mapas PNG)
 ./scripts/coletar_evidencias.sh --run --auto-stop 7 --rqt-graph  # Simulação com parada automática após 7 peças e rqt_graph
+./scripts/coletar_evidencias.sh --run --fastdds                  # Sem sudo (FastDDS + use_composition:=True)
+./scripts/coletar_evidencias.sh --run --no-sudo --build          # Sem sudo (CycloneDDS fallback) + build prévio
 ./scripts/coletar_evidencias.sh --summarize                      # Apenas regenera evidencias/resumo_metricas.txt
 ```
 
-> Use `./scripts/coletar_evidencias.sh --help` para ver todas as opções (`--out`, `--timeout`, `--no-tf`, `--no-sys-prep`, `--verbose`).  
+> Use `./scripts/coletar_evidencias.sh --help` para ver todas as opções (`--out`, `--cyclonedds`, `--fastdds`, `--no-sudo`, `--build`, `--timeout`, `--no-tf`, `--verbose` e repasse de argumentos do launch após `--`).  
 > Apenas a exportação visual no `rqt_graph` (`Nodes/Topics (all)` → `rosgraph.svg`/`.png`) e os prints do RViz2/Gazebo (Checklist da Etapa 3) continuam manuais.
 
 ---

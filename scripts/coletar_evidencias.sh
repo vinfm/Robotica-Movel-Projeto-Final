@@ -36,8 +36,13 @@ AUTO_STOP_COLLECTED=0
 TIMEOUT_SEC=0
 CAPTURE_TF=true
 DO_SYS_PREP=true
+RMW_MODE="cyclonedds"  # cyclonedds | fastdds
+DO_BUILD=false
 OPEN_RQT_GRAPH=false
 VERBOSE_LAUNCH=false
+EXTRA_LAUNCH_ARGS=()
+
+ROS_STALE_PATTERN="gzserver|gzclient|component_container|nav2|amcl|controller_server|planner_server|bt_navigator|behavior_server|velocity_smoother|map_server|filter_mask_server|costmap_filter_info_server|rviz2|vision_node|approach_controller|mission_controller|robot_state_publisher|rqt_graph"
 
 # PIDs de processos em background gerenciados durante --run
 LAUNCH_PID=""
@@ -50,7 +55,7 @@ CLEANUP_DONE=false
 
 usage() {
   cat <<'EOF'
-Uso: ./scripts/coletar_evidencias.sh [MODO] [OPÇÕES]
+Uso: ./scripts/coletar_evidencias.sh [MODO] [OPÇÕES] [-- ARGS_DO_LAUNCH...]
 
 Modos (podem ser combinados; sem modo informado executa o fluxo completo):
   --all                 Executa --offline, --run e --summarize (padrão)
@@ -60,11 +65,15 @@ Modos (podem ser combinados; sem modo informado executa o fluxo completo):
 
 Opções:
   --out DIR             Diretório de saída (padrão: ./evidencias)
+  --cyclonedds          Usa CycloneDDS + use_composition:=False (padrão; configura lo multicast e UDP)
+  --fastdds             Usa FastDDS (rmw_fastrtps_cpp) + use_composition:=True (não requer sudo)
+  --no-sudo             Não pede sudo; com CycloneDDS aplica CYCLONEDDS_URI (MaxAutoParticipantIndex=64)
+  --no-sys-prep         Alias para --no-sudo (não executa ip link multicast nem sysctl)
+  --build               Executa 'colcon build --symlink-install' em ros2_ws antes de rodar
   --auto-stop N         Encerra a simulação automaticamente quando collected >= N
                         e o robô retornar a PATRULHA (ex.: --auto-stop 7)
   --timeout SEG         Tempo máximo em segundos para --run (0 = sem limite; use Ctrl+C)
   --no-tf               Não executa ros2 run tf2_tools view_frames automaticamente
-  --no-sys-prep         Não checa/executa ip link multicast e sysctl (evita sudo)
   --rqt-graph           Abre rqt_graph automaticamente após subir a simulação
   --verbose             Exibe a saída completa do ros2 launch no terminal
   -h, --help            Exibe esta ajuda
@@ -72,6 +81,8 @@ Opções:
 Exemplos:
   ./scripts/coletar_evidencias.sh --offline
   ./scripts/coletar_evidencias.sh --run --auto-stop 7 --rqt-graph
+  ./scripts/coletar_evidencias.sh --run --fastdds -- gui:=false rviz:=false
+  ./scripts/coletar_evidencias.sh --run --no-sudo --build
   ./scripts/coletar_evidencias.sh --summarize
 EOF
 }
@@ -92,21 +103,38 @@ log_err() {
   printf '\033[1;31m[evidencias]\033[0m %s\n' "$*" >&2
 }
 
-source_ros_env() {
+source_ros_base() {
   if [[ ! -f /opt/ros/humble/setup.bash ]]; then
     log_err "ROS 2 Humble não encontrado em /opt/ros/humble/setup.bash."
     exit 1
   fi
-  if [[ ! -f "${ROS_WS}/install/setup.bash" ]]; then
-    log_err "Workspace não compilado (${ROS_WS}/install/setup.bash ausente)."
-    log_err "Compile primeiro: cd ros2_ws && colcon build --symlink-install"
-    exit 1
-  fi
-
-  # Scripts setup.bash do ROS 2 podem referenciar variáveis não definidas sob set -u
   set +u
   # shellcheck disable=SC1091
   source /opt/ros/humble/setup.bash
+  set -u
+}
+
+build_workspace_if_needed() {
+  if [[ "${DO_BUILD}" == true || ! -f "${ROS_WS}/install/setup.bash" ]]; then
+    if [[ ! -f "${ROS_WS}/install/setup.bash" ]]; then
+      log_warn "Workspace ainda não compilado (${ROS_WS}/install/setup.bash ausente). Compilando..."
+    else
+      log_info "Compilando workspace em ${ROS_WS}..."
+    fi
+    (
+      cd "${ROS_WS}"
+      colcon build --symlink-install
+    )
+    log_ok "Compilação concluída."
+  fi
+}
+
+source_ros_env() {
+  source_ros_base
+  build_workspace_if_needed
+
+  # Scripts setup.bash do ROS 2 podem referenciar variáveis não definidas sob set -u
+  set +u
   # shellcheck disable=SC1091
   source "${ROS_WS}/install/setup.bash"
   set -u
@@ -146,6 +174,23 @@ parse_args() {
         fi
         shift 2
         ;;
+      --cyclonedds)
+        RMW_MODE="cyclonedds"
+        shift
+        ;;
+      --fastdds)
+        RMW_MODE="fastdds"
+        DO_SYS_PREP=false
+        shift
+        ;;
+      --no-sudo|--no-sys-prep)
+        DO_SYS_PREP=false
+        shift
+        ;;
+      --build)
+        DO_BUILD=true
+        shift
+        ;;
       --auto-stop)
         [[ $# -lt 2 ]] && { log_err "Faltou o número após --auto-stop"; exit 2; }
         if ! [[ "$2" =~ ^[0-9]+$ ]]; then
@@ -168,10 +213,6 @@ parse_args() {
         CAPTURE_TF=false
         shift
         ;;
-      --no-sys-prep)
-        DO_SYS_PREP=false
-        shift
-        ;;
       --rqt-graph)
         OPEN_RQT_GRAPH=true
         shift
@@ -184,10 +225,20 @@ parse_args() {
         usage
         exit 0
         ;;
+      --)
+        shift
+        EXTRA_LAUNCH_ARGS+=("$@")
+        break
+        ;;
       *)
-        log_err "Opção desconhecida: $1"
-        usage
-        exit 2
+        if [[ "$1" == *":="* ]]; then
+          EXTRA_LAUNCH_ARGS+=("$1")
+          shift
+        else
+          log_err "Opção desconhecida: $1 (use '--' antes de argumentos extras do launch)"
+          usage
+          exit 2
+        fi
         ;;
     esac
   done
@@ -250,43 +301,49 @@ PY
 # Preparo de sistema e limpeza de processos para --run
 # ------------------------------------------------------------------------------
 prepare_system() {
-  if [[ "${DO_SYS_PREP}" == false ]]; then
-    log_info "Pulando preparo de rede (--no-sys-prep)."
+  if [[ "${RMW_MODE}" == "fastdds" ]]; then
+    export RMW_IMPLEMENTATION="rmw_fastrtps_cpp"
+    log_info "Modo FastDDS ativo (RMW_IMPLEMENTATION=rmw_fastrtps_cpp, sem necessidade de sudo)."
+    if ! "${SCRIPT_DIR}/configurar_ambiente.sh" --check >/dev/null; then
+      log_warn "Buffers UDP estão no padrão do sistema; se notar descarte de frames RGB, rode ./scripts/configurar_ambiente.sh."
+    fi
     return
   fi
 
-  local need_multicast=false
-  local need_sysctl=false
+  export RMW_IMPLEMENTATION="rmw_cyclonedds_cpp"
 
-  if ! ip link show lo | grep -q "MULTICAST"; then
-    need_multicast=true
+  if "${SCRIPT_DIR}/configurar_ambiente.sh" --check >/dev/null; then
+    log_ok "Loopback multicast e buffers UDP já configurados."
+    return
   fi
 
-  local cur_rmem_max cur_rmem_def
-  cur_rmem_max="$(sysctl -n net.core.rmem_max 2>/dev/null || echo 0)"
-  cur_rmem_def="$(sysctl -n net.core.rmem_default 2>/dev/null || echo 0)"
-  if (( cur_rmem_max < 26214400 || cur_rmem_def < 8388608 )); then
-    need_sysctl=true
-  fi
-
-  if [[ "${need_multicast}" == true || "${need_sysctl}" == true ]]; then
-    log_info "Ajustando loopback multicast e buffers UDP (requer sudo)..."
-    if [[ "${need_multicast}" == true ]]; then
-      sudo ip link set lo multicast on
-    fi
-    if [[ "${need_sysctl}" == true ]]; then
-      sudo sysctl -w net.core.rmem_max=26214400 net.core.rmem_default=8388608 >/dev/null
-    fi
+  if [[ "${DO_SYS_PREP}" == true ]]; then
+    "${SCRIPT_DIR}/configurar_ambiente.sh" --no-daemon-stop
   else
-    log_info "Loopback multicast e buffers UDP já configurados."
+    log_warn "Pulando preparo de rede (--no-sudo / --no-sys-prep)."
+    if [[ -z "${CYCLONEDDS_URI:-}" ]]; then
+      export CYCLONEDDS_URI='<CycloneDDS><Domain><Discovery><MaxAutoParticipantIndex>64</MaxAutoParticipantIndex></Discovery></Domain></CycloneDDS>'
+      log_warn "Aplicado fallback CYCLONEDDS_URI (MaxAutoParticipantIndex=64) para evitar falha de criação de nós."
+    fi
+    log_warn "Aviso: sem sudo o buffer UDP do kernel permanece em 208 KB (pode haver descarte de frames RGB ou perdas em /scan)."
   fi
 }
 
 kill_stale_ros_processes() {
-  log_info "Encerrando processos residuais de Gazebo / Nav2 / ROS 2..."
-  pkill -9 -f "gzserver|gzclient|component_container|nav2|amcl|controller_server|planner_server|bt_navigator|behavior_server|velocity_smoother|map_server|filter_mask_server|costmap_filter_info_server|rviz2|vision_node|approach_controller|mission_controller|robot_state_publisher|rqt_graph" 2>/dev/null || true
+  local pids
+  pids="$(
+    ps -eo pid=,args= | awk \
+      -v self="$$" \
+      -v parent="${PPID:-0}" \
+      -v pat="${ROS_STALE_PATTERN}" \
+      '$1 != self && $1 != parent && $0 !~ /awk|executar_missao\.sh|coletar_evidencias\.sh/ && $0 ~ pat { print $1 }' \
+      || true
+  )"
+  if [[ -n "${pids}" ]]; then
+    # shellcheck disable=SC2086
+    kill -9 ${pids} 2>/dev/null || true
+  fi
   ros2 daemon stop >/dev/null 2>&1 || true
-  sleep 1
 }
 
 cleanup_run() {
@@ -319,8 +376,19 @@ cleanup_run() {
     fi
   fi
 
-  pkill -9 -f "gzserver|gzclient|nav2|amcl|controller_server|planner_server|bt_navigator|behavior_server|velocity_smoother|map_server|filter_mask_server|costmap_filter_info_server|rviz2|vision_node|approach_controller|mission_controller|robot_state_publisher" 2>/dev/null || true
+  kill_stale_ros_processes
   wait 2>/dev/null || true
+}
+
+has_launch_arg() {
+  local prefix="$1"
+  local arg
+  for arg in "${EXTRA_LAUNCH_ARGS[@]}"; do
+    if [[ "${arg}" == "${prefix}:="* ]]; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 # ------------------------------------------------------------------------------
@@ -330,7 +398,9 @@ run_simulation() {
   mkdir -p "${OUT_DIR}"
   source_ros_env
   prepare_system
+  log_info "Encerrando processos residuais de Gazebo / Nav2 / ROS 2..."
   kill_stale_ros_processes
+  sleep 1
 
   local launch_log="${OUT_DIR}/launch.log"
   local status_log="${OUT_DIR}/mission_status.log"
@@ -339,11 +409,23 @@ run_simulation() {
   : > "${status_log}"
   : > "${err_log}"
 
+  local launch_args=()
+  if ! has_launch_arg "use_composition"; then
+    if [[ "${RMW_MODE}" == "fastdds" ]]; then
+      launch_args+=("use_composition:=True")
+    else
+      launch_args+=("use_composition:=False")
+    fi
+  fi
+  if (( ${#EXTRA_LAUNCH_ARGS[@]} > 0 )); then
+    launch_args+=("${EXTRA_LAUNCH_ARGS[@]}")
+  fi
+
   CLEANUP_DONE=false
   trap 'cleanup_run' INT TERM
 
-  log_info "Etapa 1 — Iniciando full_mission.launch.py (log em ${launch_log})..."
-  ros2 launch collector_robot_mission full_mission.launch.py use_composition:=False >"${launch_log}" 2>&1 &
+  log_info "Etapa 1 — Iniciando full_mission.launch.py (${launch_args[*]}, RMW=${RMW_IMPLEMENTATION}, log em ${launch_log})..."
+  ros2 launch collector_robot_mission full_mission.launch.py "${launch_args[@]}" >"${launch_log}" 2>&1 &
   LAUNCH_PID=$!
 
   sleep 2
