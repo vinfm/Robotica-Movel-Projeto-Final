@@ -133,9 +133,9 @@ Como peças acopladas estendem a frente do robô até $+0{,}208\text{ m}$, adoto
 \end{equation}
 Isso reduz o raio inscrito para $0{,}163\text{ m}$ e o circunscrito para $0{,}248\text{ m}$, permitindo raios de inflação de $0{,}30\text{ m}$ (fator $5{,}5$) no \texttt{local\_costmap} ($3\times 3\text{ m}$) e $0{,}35\text{ m}$ (fator $4{,}2$) no \texttt{global\_costmap}, mantendo $r_{\text{circ}} < r_{\text{infl}}$ com passagem livre em portas ($\approx 0{,}80\text{ m}$) e nas $9$ vagas da baia.
 
-Como as bases das mesas \texttt{cafe\_table} ($z \le 0{,}04\text{ m}$) ficam abaixo do plano do LiDAR ($0{,}155\text{ m}$), ambos os mapas de custo combinam a \texttt{ObstacleLayer} (\texttt{inf\_is\_valid=true}, limpando feixes acima de $8\text{ m}$) ao filtro \texttt{KeepoutFilter} (\texttt{keepout\_mask.pgm}). A máscara bloqueia essas bases e o vão estreito de $0{,}35\text{ m}$ entre as mesas na sala sudeste sem alterar o mapa do AMCL, preservando o corredor oeste ($1{,}06\text{ m}$).
+Como as bases das mesas \texttt{cafe\_table} ($z \le 0{,}04\text{ m}$) ficam abaixo do plano do LiDAR ($0{,}155\text{ m}$), ambos os mapas de custo combinam a \texttt{ObstacleLayer} (\texttt{inf\_is\_valid=true}, limpando feixes acima de $8\text{ m}$) ao filtro \texttt{KeepoutFilter} (\texttt{keepout\_mask.pgm}). A máscara bloqueia essas bases e o vão de $0{,}35\text{ m}$ entre elas com uma margem de segurança pré-inflada ($0{,}30\text{ m}$) sem alterar o mapa do AMCL, preservando o corredor oeste ($1{,}06\text{ m}$).
 
-O planejamento global usa busca A* (\texttt{NavfnPlanner} + \texttt{SimpleSmoother}) e o controle local usa \texttt{RegulatedPurePursuitController}~\cite{b3} a $20\text{ Hz}$ (velocidade nominal $0{,}22\text{ m/s}$, distância de antecipação $0{,}28$--$0{,}55\text{ m}$, rotação no eixo acima de $1{,}30\text{ rad}$ sem ré e redução em curvas de raio mínimo $0{,}45\text{ m}$). O \texttt{velocity\_smoother} ($a_{\max}=0{,}45\text{ m/s}^2$, $\omega_{\max}=0{,}70\text{ rad/s}$, limite de $0{,}25\text{ s}$) evita que a peça se solte em curvas e suaviza a passagem para o controle fino.
+O planejamento global usa busca A* (\texttt{NavfnPlanner} + \texttt{SimpleSmoother}) e o controle local usa \texttt{RegulatedPurePursuitController}~\cite{b3} a $20\text{ Hz}$ (velocidade nominal $0{,}22\text{ m/s}$, distância de antecipação $0{,}28$--$0{,}55\text{ m}$, rotação no eixo acima de $1{,}30\text{ rad}$ sem ré e redução em curvas de raio mínimo $0{,}45\text{ m}$). O \texttt{velocity\_smoother} ($a_{\max}=0{,}45\text{ m/s}^2$, $\omega_{\max}=0{,}70\text{ rad/s}$, limite de $0{,}25\text{ s}$) evita que a peça se solte em curvas e suaviza a passagem para o controle.
 
 \section{Percepção Visual e Fusão Câmera--LiDAR}\label{sec:visao}
 
@@ -294,7 +294,7 @@ Sobre o mapa real \texttt{collector\_house\_map.pgm} e \texttt{keepout\_mask.pgm
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=0.88\columnwidth]{fig5_mapa_nbv.png}
-\caption{Mapa SLAM real ($299\times 210$), máscara \texttt{KeepoutFilter}, cobertura visual ($84{,}3\%$) e $31$ estações NBV cobrindo as $7$ peças.}
+\caption{Mapa SLAM real ($299\times 210$), núcleo letal do \texttt{KeepoutFilter}, cobertura visual ($84{,}3\%$) e $31$ estações NBV cobrindo as $7$ peças.}
 \label{fig:mapa_nbv}
 \end{figure}
 
@@ -305,19 +305,19 @@ Os erros finais em \texttt{/approach\_controller/\allowbreak debug\_error} nas s
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=0.98\columnwidth]{fig6_simulacao.png}
-\caption{Evidências da execução integrada: (a) câmera e máscara HSV mostrando a auto-oclusão parcial da ventosa sob a peça; (b) RViz2 com \texttt{GlobalCostmap}, \texttt{KeepoutFilter} (magenta), cobertura NBV e rota até a baia; (c) depósito na \texttt{storage\_zone} no Gazebo~11.}
+\caption{Evidências da execução integrada: (a) câmera e máscara HSV mostrando a auto-oclusão parcial da ventosa sob a peça; (b) RViz2 com \texttt{GlobalCostmap}, \texttt{KeepoutFilter} pré-inflado (magenta), cobertura NBV e rota até a baia; (c) depósito na \texttt{storage\_zone} no Gazebo~11.}
 \label{fig:simulacao}
 \end{figure}
 
 \subsection{Requisitos de Infraestrutura e Limitações}
 
-A execução simultânea de Gazebo, Nav2, AMCL e visão mostrou três requisitos práticos para o ROS~2 e a camada de comunicação DDS (\emph{Data Distribution Service}): (i)~\texttt{tf2 >= 0.25.24} para eliminar um travamento por espera mútua no \texttt{local\_costmap}; (ii)~no CycloneDDS local, \emph{multicast} ativo em \texttt{lo} e \texttt{net.core.rmem\_max} em $25\text{ MB}$ para receber quadros RGB de $921\text{ KB}$ sem travar \texttt{/scan}; e (iii)~\texttt{PYTHONNOUSERSITE=1} para evitar conflitos binários entre \texttt{cv\_bridge} e \texttt{numpy}. Como limitações atuais, a câmera única assume piso plano, peças de altura fixa ($5\text{ cm}$) e cores saturadas, e os testes restringem-se à simulação.
+A execução simultânea de Gazebo, Nav2, AMCL e visão mostrou três requisitos práticos para o ROS~2 e a camada de comunicação DDS (\emph{Data Distribution Service}): (i)~\texttt{tf2 >= 0.25.24} para eliminar um travamento por espera mútua no \texttt{local\_costmap}; (ii)~no CycloneDDS local, \emph{multicast} ativo em \texttt{lo} e \texttt{net.core.rmem\_max} em $25\text{ MB}$ para receber quadros RGB de $921\text{ KB}$ sem travar \texttt{/scan}; e (iii)~\texttt{PYTHONNOUSERSITE=1} para evitar conflitos binários entre \texttt{cv\_bridge} e \texttt{numpy}. Como limitações atuais, a câmera única assume piso plano, peças de altura fixa ($5\text{ cm}$) e cores saturadas; a margem pré-inflada do \texttt{KeepoutFilter} excede a área física das mesas na sala sudeste, bloqueando o acesso pelo lado oposto e reduzindo a visibilidade nessa borda; e os testes restringem-se à simulação.
 
 \section{Conclusão e Trabalhos Futuros}\label{sec:conclusao}
 
 Este trabalho demonstrou a viabilidade de patrulha autônoma, detecção visual e coleta organizada de peças com um robô diferencial dotado apenas de ventosa frontal fixa em ROS~2 Humble e Gazebo~11. A arquitetura modular, o LiDAR elevado, o \texttt{KeepoutFilter} para móveis baixos, a projeção na altura média com filtro a laser, a trava em \texttt{odom} contra auto-oclusão e a exploração NBV geodésica atuaram de modo complementar, garantindo operação contínua sem colisões, falsos positivos ou travamentos.
 
-Como trabalhos futuros, pretende-se testar espaços de cor menos sensíveis à luz variável (como o espaço CIELAB, que separa luminosidade e cor), usar câmeras com profundidade (RGB-D, \emph{Red, Green, Blue -- Depth}) para dispensar a hipótese de altura fixa, avaliar detectores neurais leves como YOLO (\emph{You Only Look Once}) e validar o sistema em um robô físico real.
+Como trabalhos futuros, pretende-se testar espaços de cor menos sensíveis à luz variável (como o espaço CIELAB, que separa luminosidade e cor), usar câmeras com profundidade (RGB-D, \emph{Red, Green, Blue -- Depth}) para dispensar a hipótese de altura fixa, avaliar detectores neurais leves como YOLO (\emph{You Only Look Once}), incorporar um manipulador com compartimento embarcado para transportar múltiplas peças por viagem e validar o sistema em um robô físico real.
 
 \begin{thebibliography}{00}
 \bibitem{b1} S. Macenski, T. Foote, B. Gerkey, C. Lalancette, and W. Woodall, ``Robot Operating System 2: Design, architecture, and uses in the wild,'' \textit{Science Robotics}, vol. 7, no. 66, p. eabm6074, May 2022.
