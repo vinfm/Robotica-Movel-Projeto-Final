@@ -1,0 +1,40 @@
+=== 1. TRANSICOES DA FSM GLOBAL ===
+Total de transicoes registradas: 117
+  PATRULHA/WAIT_READY -> PATRULHA/PATROL_NAVIGATING (patrol_started_nbv)
+  PATRULHA/PATROL_NAVIGATING -> PATRULHA/STOPPING_FOR_APPROACH (part_detected_stopping_nav2)
+  PATRULHA/STOPPING_FOR_APPROACH -> APROXIMACAO_OBJETO/APPROACH_ACTIVATING (handoff_to_approach_controller)
+  APROXIMACAO_OBJETO/APPROACH_ACTIVATING -> APROXIMACAO_OBJETO/APPROACH_TRACKING (approach_controller_active)
+  APROXIMACAO_OBJETO/APPROACH_TRACKING -> CATCH/CATCH_ACTIVE (approach_entered_catch)
+  CATCH/CATCH_ACTIVE -> TRANSPORTE/TRANSPORT_PRE_ENTRY (catch_confirmed_starting_transport)
+  TRANSPORTE/TRANSPORT_PRE_ENTRY -> TRANSPORTE/TRANSPORT_DEPOSIT_SLOT (pre_entry_reached_entering_slot)
+  TRANSPORTE/TRANSPORT_DEPOSIT_SLOT -> ARMAZENAMENTO/STORAGE_RELEASING (arrived_at_storage_slot)
+  ARMAZENAMENTO/STORAGE_RELEASING -> ARMAZENAMENTO/STORAGE_SETTLE (part_released_settling)
+  ARMAZENAMENTO/STORAGE_SETTLE -> ARMAZENAMENTO/STORAGE_RETREATING (starting_safe_retreat)
+  ARMAZENAMENTO/STORAGE_RETREATING -> ARMAZENAMENTO/STORAGE_STOPPING (retreat_distance_reached)
+  ARMAZENAMENTO/STORAGE_STOPPING -> PATRULHA/PATROL_NAVIGATING (storage_complete_resuming_patrol)
+  PATRULHA/PATROL_NAVIGATING -> PATRULHA/PATROL_SCANNING (station_reached_scanning_local_fov)
+  PATRULHA/PATROL_SCANNING -> PATRULHA/PATROL_NAVIGATING (scan_local_area_covered)
+  PATRULHA/PATROL_NAVIGATING -> PATRULHA/PATROL_SCANNING (station_reached_scanning_local_fov)
+  PATRULHA/PATROL_SCANNING -> PATRULHA/PATROL_NAVIGATING (scan_local_area_covered)
+  PATRULHA/PATROL_NAVIGATING -> PATRULHA/PATROL_SCANNING (station_reached_scanning_local_fov)
+  PATRULHA/PATROL_SCANNING -> PATRULHA/PATROL_NAVIGATING (scan_local_area_covered)
+  PATRULHA/PATROL_NAVIGATING -> PATRULHA/STOPPING_FOR_APPROACH (part_detected_stopping_nav2)
+  PATRULHA/STOPPING_FOR_APPROACH -> APROXIMACAO_OBJETO/APPROACH_ACTIVATING (handoff_to_approach_controller)
+  ... (97 transicoes restantes em evidencias/launch.log)
+
+=== 2. STATUS FINAL (/mission/status) ===
+  Ultimo status: PATRULHA:PATROL_NAVIGATING | cov=82% | round=1 | collected=6 | drops=0 | reason=patrolling
+
+=== 3. ERRO FINAL DE APROXIMACAO POR COLETA (/approach_controller/debug_error) ===
+  Aproximacao #1: e_x=+0.50 cm | e_y=+0.00 cm | erro_xy=0.50 cm | alpha=+0.0 deg
+  Aproximacao #2: e_x=+0.56 cm | e_y=+0.00 cm | erro_xy=0.56 cm | alpha=+0.0 deg
+  Aproximacao #3: e_x=+0.49 cm | e_y=+0.00 cm | erro_xy=0.49 cm | alpha=+0.0 deg
+  Aproximacao #4: e_x=+0.52 cm | e_y=+0.00 cm | erro_xy=0.52 cm | alpha=+0.0 deg
+  Aproximacao #5: e_x=+0.55 cm | e_y=+0.00 cm | erro_xy=0.55 cm | alpha=+0.0 deg
+  Aproximacao #6: e_x=+0.59 cm | e_y=+0.00 cm | erro_xy=0.59 cm | alpha=+0.0 deg
+
+=== 4. OCORRENCIAS DE ERRO / COLISAO ===
+  Transform data too old: 6
+  Extrapolation Error   : 1195
+  front_obstacle        : 0
+  grasp_confirmed       : 6

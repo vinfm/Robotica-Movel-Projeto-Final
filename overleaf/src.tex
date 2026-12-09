@@ -1,0 +1,331 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+
+\addto\captionsbrazil{%
+  \renewcommand{\abstractname}{Resumo}%
+  \renewcommand{\refname}{Referências}%
+  \renewcommand{\figurename}{Fig.}%
+  \renewcommand{\tablename}{Tabela}%
+}
+\def\IEEEkeywordsname{Palavras-chave}
+
+\begin{document}
+
+\title{Sistema Autônomo de Navegação, Percepção Visual e Coleta por Sucção para Robô Móvel Diferencial em ROS~2 e Gazebo}
+
+\author{\IEEEauthorblockN{Vinícius Ferreira Matias}
+\IEEEauthorblockA{\textit{Engenharia de Computação} \\
+\textit{Universidade Tecnológica Federal do Paraná (UTFPR)}\\
+Curitiba, Brasil \\
+viniciusferreiramatias@alunos.utfpr.edu.br}
+}
+
+\maketitle
+
+\begin{abstract}
+Este artigo apresenta o projeto, a modelagem física e a validação de um robô móvel diferencial autônomo desenvolvido no Sistema Operacional de Robôs 2 (ROS~2) Humble e no simulador Gazebo Classic~11 para patrulha, detecção visual, coleta por sucção e armazenamento de peças no solo. Sem braço articulado, a captura depende do alinhamento preciso do próprio chassi diante de uma ventosa frontal fixa. A arquitetura modular em seis pacotes reúne mapeamento bidimensional, localização probabilística, navegação global com restrição a obstáculos baixos, percepção por câmera única apoiada por sensor a laser, controle fino de aproximação e uma máquina de estados finitos com exploração visual autônoma. A validação combinou testes automatizados em malha aberta e fechada com execução integrada no simulador, confirmando rejeição de falsos positivos, aproximação precisa sem colisões e ciclos completos de coleta e depósito na área de armazenamento.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Robótica móvel, ROS 2, Gazebo, mapeamento e localização simultâneos, navegação autônoma, visão computacional, controle cinemático, exploração visual.
+\end{IEEEkeywords}
+
+\section{Introdução}
+
+Robôs móveis autônomos dedicados à patrulha e à coleta de objetos em ambientes internos exigem a integração de mapeamento e localização simultâneos (SLAM, \emph{Simultaneous Localization and Mapping}), planejamento de rotas, percepção do ambiente e controle de movimento~\cite{b1}. Quando o robô emprega base diferencial com um atuador frontal fixo a vácuo, sem braço manipulador articulado, a simplicidade mecânica impõe um requisito claro: toda a precisão da coleta passa a depender do alinhamento do próprio chassi.
+
+Neste trabalho, projetou-se e validou-se um sistema completo para essa missão no Sistema Operacional de Robôs~2 (ROS~2, \emph{Robot Operating System~2}) Humble~\cite{b1} e no simulador físico Gazebo Classic~11~\cite{b2}. O cenário representa uma residência mobiliada com pequenas peças coloridas no chão e uma baia dedicada ao armazenamento ordenado dos itens recolhidos.
+
+O desenvolvimento enfrentou quatro desafios centrais, tratados ao longo do texto:
+\begin{enumerate}
+    \item \emph{Navegação global e alinhamento fino:} conduzir o robô entre cômodos e portas estreitas, mas passar o controle para uma malha local precisa na captura de peças leves, sem disputa de comandos de velocidade.
+    \item \emph{Percepção por câmera única:} estimar a posição de peças pequenas a partir de imagens coloridas evitando erros de projeção e falsas detecções no cenário, com apoio do sensor a laser (LiDAR, \emph{Light Detection and Ranging}).
+    \item \emph{Oclusão próxima e obstáculos baixos:} lidar com o encobrimento visual da peça pela própria ventosa a curta distância e com bases baixas de móveis abaixo do plano do LiDAR.
+    \item \emph{Exploração visual autônoma:} varrer a casa sem rotas fixas, escolhendo cada próximo ponto de observação pelo critério de próximo melhor ponto de vista (NBV, \emph{Next-Best-View}).
+\end{enumerate}
+
+A Seção~\ref{sec:arquitetura} apresenta a arquitetura modular e o modelo físico; a Seção~\ref{sec:navegacao} trata do mapeamento e da navegação global; a Seção~\ref{sec:visao} detalha a percepção visual e a fusão com o LiDAR; a Seção~\ref{sec:controle} descreve o controle fino; a Seção~\ref{sec:missao} aborda a gestão da missão e a exploração NBV; a Seção~\ref{sec:resultados} discute os resultados e limitações; e a Seção~\ref{sec:conclusao} encerra com conclusões e trabalhos futuros.
+
+\section{Arquitetura do Sistema e Ambiente Simulado}\label{sec:arquitetura}
+
+\subsection{Ferramentas e Organização Modular}
+
+O sistema executa em Ubuntu~22.04 com ROS~2 Humble~\cite{b1} e Gazebo Classic~11~\cite{b2}, usando o motor físico ODE (\emph{Open Dynamics Engine}, solucionador \texttt{quick} com $150$ iterações e passo de $1\text{ ms}$). A pilha integra a biblioteca de navegação Navigation~2 (Nav2)~\cite{b3}, o mapeador \texttt{slam\_toolbox}~\cite{b4}, a Localização Adaptativa de Monte Carlo (AMCL, \emph{Adaptive Monte Carlo Localization})~\cite{b5}, o controlador local \emph{Regulated Pure Pursuit} (RPP)~\cite{b3}, a biblioteca OpenCV~\cite{b6} e a biblioteca de transformações de coordenadas TF2 (\emph{Transform Library~2}).
+
+O espaço de trabalho organiza-se em seis pacotes (Tabela~\ref{tab:pacotes}), empregando o Formato Unificado de Descrição de Robôs (URDF, \emph{Unified Robot Description Format}) com macros XML (Xacro), segmentação no espaço de cor Matiz, Saturação e Valor (HSV, \emph{Hue, Saturation, Value}) e uma máquina de estados finitos (FSM, \emph{Finite State Machine}). Os núcleos de projeção, cinemática, FSM e NBV foram isolados em módulos Python puros, separados da biblioteca \texttt{rclpy}, permitindo verificação determinística fora do simulador.
+
+\begin{table}[htbp]
+\centering
+\caption{Organização Modular dos Seis Pacotes ROS~2 e Cobertura de Testes}
+\label{tab:pacotes}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{|l|c|c|p{4.15cm}|}
+\hline
+\textbf{Pacote}$^{\mathrm{a}}$ & \textbf{Build}$^{\mathrm{b}}$ & \textbf{Testes} & \textbf{Papel Principal} \\
+\hline
+\texttt{common} & Py & 5 & Álgebra 3D, quatérnios e limpeza de ambiente. \\
+\hline
+\texttt{sim} & CM & — & Modelo URDF/Xacro, sensores, vácuo, casa e 7 peças. \\
+\hline
+\texttt{vision} & Py & 13 & \texttt{/vision\_node}: filtro HSV, projeção e fusão \texttt{/scan}. \\
+\hline
+\texttt{control} & Py & 32 & \texttt{/approach\_controller}: controle fino e trava \texttt{odom}. \\
+\hline
+\texttt{navigation} & CM & 6 & SLAM 2D, AMCL, RPP, contorno e \texttt{KeepoutFilter}. \\
+\hline
+\texttt{mission} & Py & 20 & \texttt{/mission\_controller}: FSM global, NBV e 9 vagas. \\
+\hline
+\textbf{Total} & — & \textbf{76} & \textbf{100\% aprovados em $9{,}7\text{ s}$ (\texttt{pytest}).} \\
+\hline
+\multicolumn{4}{l}{$^{\mathrm{a}}$Prefixo \texttt{collector\_robot\_}. $^{\mathrm{b}}$Py: \texttt{ament\_python}; CM: \texttt{ament\_cmake}.}
+\end{tabular}
+\end{table}
+
+A Fig.~\ref{fig:arquitetura} resume os nós, tópicos e a árvore TF2 (\texttt{map} $\to$ \texttt{odom} $\to$ \texttt{base\_footprint} $\to$ \texttt{part\_frame}). Para garantir controle exclusivo de \texttt{/cmd\_vel}, o nó \texttt{/mission\_controller} cancela a rota do Nav2 ao confirmar uma peça, aguarda velocidade nula na odometria e só então ativa \texttt{/approach\_controller} pelo serviço \texttt{/approach\_controller/\allowbreak set\_enabled}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.88\columnwidth]{fig1_arquitetura.png}
+\caption{Arquitetura de nós ROS~2, árvore TF2 e controle exclusivo de \texttt{/cmd\_vel} coordenado por \texttt{/mission\_controller}.}
+\label{fig:arquitetura}
+\end{figure}
+
+\subsection{Modelo do Robô Diferencial e Cenário \texttt{collector\_house}}
+
+Descrito em URDF/Xacro (\texttt{libgazebo\_ros\_diff\_drive.so} a $30\text{ Hz}$), o chassi mede $0{,}270 \times 0{,}240 \times 0{,}075\text{ m}$ ($2{,}0\text{ kg}$), com largura externa de $0{,}308\text{ m}$ (compatível com portas de $0{,}90\text{ m}$), separação entre rodas $L = 0{,}286\text{ m}$, rodas motrizes de raio $r = 0{,}035\text{ m}$ ($\mu = 1{,}5$) e dois rodízios traseiros ($r = 0{,}012\text{ m}$, $\mu = 0{,}01$). Adotar uma ventosa frontal fixa em vez de um braço simplifica o modelo e evita falhas de contato típicas de garras rígidas no ODE, mas exige separação vertical clara entre sensores e peças (Fig.~\ref{fig:geometria}):
+\begin{itemize}
+    \item \emph{LiDAR 2D de $360^\circ$ (\texttt{base\_scan}):} em $x=-0{,}045\text{ m}$, $z=0{,}155\text{ m}$, $360$ feixes a $10\text{ Hz}$, alcance $0{,}12$--$8{,}0\text{ m}$ ($\sigma=0{,}01\text{ m}$). Passa acima das peças ($5\text{ cm}$), mantendo o mapa limpo, mas enxerga paredes, móveis e a baia ($0{,}22\text{ m}$).
+    \item \emph{Câmera colorida RGB (\texttt{camera\_link}):} sensor vermelho, verde e azul (\emph{Red, Green, Blue}) em $x=+0{,}065\text{ m}$, $z=0{,}135\text{ m}$, inclinação para baixo de $+0{,}50\text{ rad}$, $640 \times 480\text{ px}$ a $30\text{ Hz}$, campo de visão horizontal de $60^\circ$ e eixos ópticos no padrão do ROS (\texttt{camera\_optical\_frame}), além de unidade de medição inercial (IMU, \emph{Inertial Measurement Unit}) interna a $100\text{ Hz}$.
+    \item \emph{Atuador a vácuo:} suporte \texttt{suction\_mount\_link} até $x=+0{,}142\text{ m}$ ($z=0{,}032\text{ m}$) e ponto de sucção sem colisão \texttt{vacuum\_gripper\_link} em $x=+0{,}165\text{ m}$ (\texttt{preserveFixedJoint}). O plugin \texttt{libgazebo\_ros\_vacuum\_gripper.so} atua em raio de $0{,}10\text{ m}$, ignorando piso, casa e baia.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.98\columnwidth]{fig2_geometria.png}
+\caption{Vista lateral real do robô no Gazebo~11 diante de uma peça vermelha: o plano do LiDAR ($z=0{,}155\,\mathrm{m}$) passa acima das peças ($5\,\mathrm{cm}$), enquanto a câmera inclinada ($+0{,}50\,\mathrm{rad}$) enquadra o alvo à frente do suporte ($0{,}142\,\mathrm{m}$) e do ponto de sucção ($0{,}165\,\mathrm{m}$).}
+\label{fig:geometria}
+\end{figure}
+
+O cenário \texttt{collector\_house.world} ($14{,}95 \times 10{,}50\text{ m}$) possui seis cômodos, móveis e duas lixeiras verde-escuras. O robô parte de $(-2{,}0;\; 0{,}8;\; 0{,}0)$ e a baia \texttt{storage\_zone} fica em $(-4{,}35;\; 0{,}65)$ (espaço interno de $1{,}20 \times 1{,}20\text{ m}$, abertura em $+X$ e piso cinza-claro sem colisão). Sete peças de $0{,}05\text{ kg}$ ($\mu=0{,}8$, sem rebote) distribuem-se pelos cômodos: três cubos vermelhos e dois azuis ($5\times 5\times 5\text{ cm}$) e dois cilindros verdes ($r=2{,}5\text{ cm}$, altura $5\text{ cm}$).
+
+\section{Mapeamento 2D e Navegação Global}\label{sec:navegacao}
+
+\subsection{Mapeamento 2D e Localização Probabilística}
+
+O mapa estático \texttt{collector\_house\_map} ($299 \times 210\text{ px}$, resolução $0{,}05\text{ m}$/célula, $18$ células livres nas portas de $0{,}90\text{ m}$) foi gerado pelo \texttt{slam\_toolbox} em modo \texttt{online\_async}~\cite{b4} (\texttt{CeresSolver}, atualização a $1{,}5\text{ s}$, passos mínimos de $0{,}20\text{ m}$ ou $0{,}20\text{ rad}$ e fechamento de laço em $3{,}5\text{ m}$), livre de marcas das peças pela elevação do LiDAR. Na operação autônoma, o \texttt{nav2\_amcl}~\cite{b5} (\texttt{DifferentialMotionModel}, campo de verossimilhança, $500$--$2000$ partículas e $90$ feixes) mantém \texttt{map} $\to$ \texttt{odom} a partir da pose inicial $(-2{,}0;\; 0{,}8;\; 0{,}0)$.
+
+\subsection{Contorno Assimétrico, Filtro de Exclusão e Controle Local}
+
+Como peças acopladas estendem a frente do robô até $+0{,}208\text{ m}$, adotou-se nos mapas de custo o contorno de colisão (\emph{footprint}) hexagonal assimétrico em~\eqref{eq:footprint} (\texttt{footprint\_padding} $=0{,}005\text{ m}$):
+\begin{equation}\label{eq:footprint}
+\begin{aligned}
+\mathcal{P}_{\text{fp}} = \big[&(0{,}215,\pm 0{,}055),\; (0{,}095,\pm 0{,}158), \\
+                                &(-0{,}184,\pm 0{,}158)\big].
+\end{aligned}
+\end{equation}
+Isso reduz o raio inscrito para $0{,}163\text{ m}$ e o circunscrito para $0{,}248\text{ m}$, permitindo raios de inflação de $0{,}30\text{ m}$ (fator $5{,}5$) no \texttt{local\_costmap} ($3\times 3\text{ m}$) e $0{,}35\text{ m}$ (fator $4{,}2$) no \texttt{global\_costmap}, mantendo $r_{\text{circ}} < r_{\text{infl}}$ com passagem livre em portas ($\approx 0{,}80\text{ m}$) e nas $9$ vagas da baia.
+
+Como as bases das mesas \texttt{cafe\_table} ($z \le 0{,}04\text{ m}$) ficam abaixo do plano do LiDAR ($0{,}155\text{ m}$), ambos os mapas de custo combinam a \texttt{ObstacleLayer} (\texttt{inf\_is\_valid=true}, limpando feixes acima de $8\text{ m}$) ao filtro \texttt{KeepoutFilter} (\texttt{keepout\_mask.pgm}). A máscara bloqueia essas bases e o vão de $0{,}35\text{ m}$ entre elas com uma margem de segurança pré-inflada ($0{,}30\text{ m}$) sem alterar o mapa do AMCL, preservando o corredor oeste ($1{,}06\text{ m}$).
+
+O planejamento global usa busca A* (\texttt{NavfnPlanner} + \texttt{SimpleSmoother}) e o controle local usa \texttt{RegulatedPurePursuitController}~\cite{b3} a $20\text{ Hz}$ (velocidade nominal $0{,}22\text{ m/s}$, distância de antecipação $0{,}28$--$0{,}55\text{ m}$, rotação no eixo acima de $1{,}30\text{ rad}$ sem ré e redução em curvas de raio mínimo $0{,}45\text{ m}$). O \texttt{velocity\_smoother} ($a_{\max}=0{,}45\text{ m/s}^2$, $\omega_{\max}=0{,}70\text{ rad/s}$, limite de $0{,}25\text{ s}$) evita que a peça se solte em curvas e suaviza a passagem para o controle.
+
+\section{Percepção Visual e Fusão Câmera--LiDAR}\label{sec:visao}
+
+\subsection{Qualidade de Serviço, Controle de Taxa e Segmentação HSV}
+
+O nó \texttt{/vision\_node} lê \texttt{/camera/image\_raw} e \texttt{/camera/camera\_info} com política de Qualidade de Serviço (QoS, \emph{Quality of Service}) \texttt{RELIABLE} e fila \texttt{KEEP\_LAST(1)}, evitando perda de quadros RGB de $921\text{ KB}$ fragmentados em datagramas UDP (\emph{User Datagram Protocol}) sem acumular atraso. Também recebe \texttt{/scan} (\texttt{BEST\_EFFORT}) e \texttt{/vacuum\_gripper/grasping}, com processamento limitado a $15\text{ Hz}$ (depuração a $5\text{ Hz}$ e monitor de inatividade de $3{,}0\text{ s}$).
+
+Após suavização gaussiana $3\times 3$ e conversão HSV com OpenCV~\cite{b6}, aplicam-se os limiares da Tabela~\ref{tab:hsv}. A recalibração corrigiu falsas detecções causadas por paredes de tijolos (\texttt{Gazebo/Bricks}) e pelas lixeiras verde-escuras ($V \in [23,49]$) sob faixas genéricas. As máscaras recebem abertura/fechamento $5\times 5$ e filtros por área ($[80;\; 120000]\text{ px}$), formato compacto (solidez $\ge 0{,}65$) e razão de aspecto ($[0{,}35;\; 2{,}80]$), extraindo o centroide $(u,v)$ pelos momentos espaciais.
+
+\begin{table}[htbp]
+\centering
+\caption{Limiares HSV Recalibrados Contra Tijolos e Lixeiras}
+\label{tab:hsv}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Classe} & \textbf{Matiz ($H$)} & \textbf{Sat. ($S$)} & \textbf{Val. ($V$)} \\
+\hline
+Vermelha$^{\mathrm{a}}$ & $[0, 4] \cup [176, 179]$ & $[208, 255]$ & $[80, 255]$ \\
+\hline
+Verde$^{\mathrm{b}}$ & $[50, 74]$ & $[190, 255]$ & $[75, 255]$ \\
+\hline
+Azul$^{\mathrm{a}}$ & $[110, 126]$ & $[190, 255]$ & $[75, 255]$ \\
+\hline
+\multicolumn{4}{l}{$^{\mathrm{a}}$Cubo ($5\times 5\times 5\text{ cm}$). $^{\mathrm{b}}$Cilindro ($r=2{,}5\text{ cm}$, altura $5\text{ cm}$).}
+\end{tabular}
+\end{table}
+
+\subsection{Projeção Pinhole na Altura Média e Fusão com o LiDAR}
+
+Com os intrínsecos $(f_x,f_y,c_x,c_y)$ de \texttt{camera\_info} e a pose da câmera $(\mathbf{p}_c,\mathbf{R}_{b\leftarrow o})$ em \texttt{base\_footprint} via TF2, converte-se o raio óptico~\eqref{eq:ray_opt} para $\mathbf{d}_b = \mathbf{R}_{b\leftarrow o}\mathbf{d}_{\text{opt}}$ e calcula-se sua interseção~\eqref{eq:plane_intersect} no plano médio das peças ($Z_{\text{alvo}}=0{,}025\text{ m}$):
+\begin{equation}\label{eq:ray_opt}
+\mathbf{d}_{\text{opt}} = \begin{bmatrix} (u - c_x)/f_x & (v - c_y)/f_y & 1 \end{bmatrix}^\top,
+\end{equation}
+\begin{equation}\label{eq:plane_intersect}
+s = \frac{Z_{\text{alvo}} - p_{c,z}}{d_{b,z}}, \quad \mathbf{p}_b = \mathbf{p}_c + s\,\mathbf{d}_b.
+\end{equation}
+Exigem-se $d_{b,z} < -10^{-3}$, $s>0$, $x_b>0$ e distância em $[0{,}08;\; 2{,}50]\text{ m}$. Projetar no piso ($Z=0$) com $p_{c,z}=0{,}135\text{ m}$ geraria o erro sistemático de $+22{,}7\%$ em~\eqref{eq:z_bias}:
+\begin{equation}\label{eq:z_bias}
+\frac{s(0)}{s(0{,}025)} = \frac{p_{c,z}}{p_{c,z} - Z_{\text{alvo}}} = \frac{0{,}135}{0{,}110} \approx 1{,}2273.
+\end{equation}
+Candidatos fora das dimensões físicas $[0{,}015;\; 0{,}110]\text{ m}$ ($\hat{w}=w_{\text{px}}s/f_x$, $\hat{h}=h_{\text{px}}s/f_y$, maior lado $\ge 0{,}020\text{ m}$) são descartados.
+
+Para rejeitar projeções sobre paredes verticais, calcula-se em~\eqref{eq:lidar_fusion} a posição polar do candidato em relação ao LiDAR $(x_L,y_L)$:
+\begin{equation}\label{eq:lidar_fusion}
+\begin{aligned}
+r_{\text{cand}} &= \sqrt{(x_b - x_L)^2 + (y_b - y_L)^2}, \\
+\theta_{\text{cand}} &= \operatorname{atan2}(y_b - y_L,\; x_b - x_L).
+\end{aligned}
+\end{equation}
+Qualquer alvo com $r_{\text{cand}} \ge r_{\text{LiDAR}} - 0{,}06\text{ m}$ (menor alcance em $\theta_{\text{cand}} \pm 0{,}06\text{ rad}$) é eliminado, voltando ao modo visual caso \texttt{/scan} expire. Escolhe-se o candidato mais próximo da ventosa ($x_g=0{,}165\text{ m}$, histerese $0{,}05\text{ m}$), confirmado em $3$ quadros e suavizado por média móvel exponencial (EMA, \emph{Exponential Moving Average}, $\alpha=0{,}85$). Com \texttt{grasping=true}, novas detecções são ignoradas; em perdas curtas (\texttt{HOLDING}, até $0{,}25\text{ s}$), \texttt{/detected\_part/pose} e \texttt{part\_frame} não são republicados com pose congelada.
+
+\section{Controle Fino de Aproximação e Acoplamento}\label{sec:controle}
+
+\subsection{Cinemática, Distância de Segurança e Lei de Controle}
+
+Como tolerâncias típicas do Nav2 ($\approx 0{,}15\text{ m}$) são amplas demais para acoplar peças de $0{,}05\text{ kg}$ sem empurrá-las, o nó \texttt{/approach\_controller} atua a $25\text{ Hz}$ enviando velocidades $(v,\omega)$ pela cinemática diferencial~\eqref{eq:diff_ik}:
+\begin{equation}\label{eq:diff_ik}
+\omega_L = \frac{2v - \omega L}{2r}, \quad \omega_R = \frac{2v + \omega L}{2r}.
+\end{equation}
+Como o suporte termina em $x=+0{,}142\text{ m}$ e a peça tem meia-largura de $0{,}025\text{ m}$, o contato ocorre em $x_p \le 0{,}167\text{ m}$. Adota-se uma distância de segurança (\emph{standoff}) de $0{,}018\text{ m}$ à frente de \texttt{vacuum\_gripper\_link} ($x_g=0{,}165\text{ m}$), fixando $x_{\text{target}}=0{,}183\text{ m}$ e os erros em~\eqref{eq:standoff_err}:
+\begin{equation}\label{eq:standoff_err}
+e_x = x_p - x_{\text{target}}, \quad e_y = y_p - y_g,
+\end{equation}
+com $\alpha = \operatorname{atan2}(e_y, \max(x_p, 10^{-4}))$. Isso preserva $1{,}6\text{ cm}$ de folga mecânica e distância 3D nominal de $1{,}9\text{ cm}$ ao ponto de sucção (abaixo dos $3\text{ cm}$ da especificação e dentro do raio de $10\text{ cm}$ do vácuo), com critério de parada $|e_x|\le 6\text{ mm}$, $|e_y|\le 10\text{ mm}$ e $|\alpha|\le 0{,}08\text{ rad}$.
+
+Para $e_x \ge 0$, a lei~\eqref{eq:ctrl_v} combina ganho proporcional, redução angular, teto $v_{\max}(x_p)$ ($0{,}14 \to 0{,}05\text{ m/s}$ e $0{,}04\text{ m/s}$ na fase final) e limite de frenagem para parar sem ultrapassar o alvo:
+\begin{equation}\label{eq:ctrl_v}
+\begin{aligned}
+v_{\text{cap}} &= \min\!\left(v_{\max}(x_p),\, \sqrt{2 a_{\max} e_x}\right), \\
+v_{\text{raw}} &= \operatorname{clamp}\!\big(k_{p,v}\,e_x\,\max(0,\cos\alpha),\; 0,\; v_{\text{cap}}\big),
+\end{aligned}
+\end{equation}
+com $k_{p,v}=0{,}55\text{ s}^{-1}$, $a_{\max}=0{,}25\text{ m/s}^2$, $\omega_{\text{raw}} = \operatorname{clamp}(1{,}60\,\alpha,\; \pm \omega_{\max})$ ($\omega_{\max}=0{,}55\text{ rad/s}$; $0{,}35\text{ rad/s}$ em trava), limites mínimos ($0{,}015\text{ m/s}$, $0{,}06\text{ rad/s}$) e limitação de aceleração ($0{,}25\text{ m/s}^2$, $1{,}20\text{ rad/s}^2$).
+
+\subsection{Submáquina de Estados, Trava Odométrica e Escudo LiDAR}
+
+A submáquina segue \texttt{IDLE} $\to$ \texttt{WAITING\_TARGET} $\to$ \texttt{ALIGN} $\leftrightarrow$ \texttt{APPROACH} $\to$ \texttt{FINAL\_LOCKED\_APPROACH} $\to$ \texttt{SETTLE} $\to$ \texttt{CATCH} $\to$ \texttt{SUCCEEDED}, usando \texttt{BACKOFF} ($0{,}14\text{ m}$ a $0{,}06\text{ m/s}$) quando $x_p < 0{,}24\text{ m}$ e $|e_y| > 0{,}030\text{ m}$ ou em falha de sucção.
+
+Abaixo de $0{,}255\text{ m}$, o disco da ventosa encobre a base da peça na câmera. Por isso, \texttt{OdomTargetFilter} filtra a pose da peça em \texttt{odom} (EMA $\alpha=0{,}35$, rejeitando saltos $>0{,}15\text{ m}$) apenas enquanto $x_p \ge x_{\text{lock}}=0{,}260\text{ m}$. Após $3$ amostras estáveis, trava-se a pose em \texttt{odom} para percorrer os últimos $7{,}7\text{ cm}$ em \texttt{FINAL\_LOCKED\_APPROACH}, estabilizar por $0{,}30\text{ s}$ em \texttt{SETTLE} e confirmar \texttt{grasping=true} por $0{,}25\text{ s}$ em \texttt{CATCH}. Um escudo em \texttt{/scan} no corredor $|y_{\text{bf}}|\le 0{,}175\text{ m}$ aciona \texttt{BACKOFF} se $x_{\text{obs}}\le 0{,}25\text{ m}$ e bloqueia ré se houver obstáculo atrás a $\le 0{,}24\text{ m}$.
+
+\section{Orquestração da Missão e Exploração Visual}\label{sec:missao}
+
+\subsection{FSM Global e Organização do Depósito}
+
+O nó \texttt{/mission\_controller} ($10\text{ Hz}$) coordena cinco estados (Fig.~\ref{fig:fsm}): (1)~\texttt{PATRULHA} navega via NBV (ou $7$ pontos de reserva) monitorando peças válidas em até $1{,}80\text{ m}$ fora da zona de exclusão e da lista de bloqueio temporário; (2)~\texttt{APROXIMACAO\_OBJETO} cancela o Nav2, aguarda parada ($0{,}25\text{ s}$) e ativa \texttt{/approach\_controller} (falhas ou tempo limite de $45\text{ s}$ bloqueiam o local por $45\text{ s}$ em raio de $0{,}45\text{ m}$); (3)~\texttt{CATCH} supervisiona a sucção e eventuais \texttt{BACKOFF}; (4)~\texttt{TRANSPORTE} leva a peça presa até a pré-entrada $(-3{,}15;\; 0{,}65;\; \pi)$ e depois à vaga atual, retornando à busca se o vácuo falhar por mais de $0{,}40\text{ s}$; e (5)~\texttt{ARMAZENAMENTO} solta a peça, incrementa \texttt{/mission/collected\_count}, recua ($0{,}55$--$1{,}15\text{ m}$) com guarda traseira \texttt{/scan} ($0{,}28\text{ m}$) e retoma \texttt{PATRULHA}.
+
+As $9$ vagas internas são preenchidas de trás para frente ($x\in\{-4{,}38,-4{,}16,-3{,}94\}$, $y\in\{0{,}65,0{,}85,0{,}45\}$, mais uma vaga reserva em $(-4{,}05;\; 0{,}65)$), impedindo que itens já entregues obstruam depósitos futuros. Uma zona de exclusão ($[-5{,}20;-3{,}50]\times[-0{,}20;+1{,}50]\text{ m}$) evita recoletar peças armazenadas.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.90\columnwidth]{fig3_fsm.png}
+\caption{FSM global de \texttt{/mission\_controller} com transições nominais (contínuas) e de recuperação (tracejadas).}
+\label{fig:fsm}
+\end{figure}
+
+\subsection{Exploração Autônoma por Cobertura Visual (NBV)}
+
+A classe \texttt{VisualCoverageExplorer} lê \texttt{/map} e \texttt{/keepout\_filter\_mask}, aplica busca em largura (BFS, \emph{Breadth-First Search}) para extrair a área livre alcançável fora da baia e divide o mapa em blocos de $0{,}75\text{ m}$, mantendo o ponto mais afastado de paredes por bloco (folga $\ge 0{,}36\text{ m}$, espaçamento $\ge 1{,}10\text{ m}$). Para cada estação $s_i$, pré-calculam-se por raios em $360^\circ$ as células visíveis em $[0{,}18;\; 0{,}92]\text{ m}$, enquanto o cone frontal da câmera ($\pm 0{,}44\text{ rad}$) atualiza continuamente o mapa de cobertura.
+
+A próxima estação não bloqueada (bloqueio temporário de $60\text{ s}$ em falha) com ganho $G(s_i)\ge 120$ células maximiza~\eqref{eq:nbv_score}:
+\begin{equation}\label{eq:nbv_score}
+J(s_i) = \frac{G(s_i)}{\big(d_{\text{geo}}(\mathbf{p}_r, s_i) + b\big)^{\gamma}},
+\end{equation}
+com $b=1{,}0\text{ m}$, $\gamma=1{,}5$ e distância geodésica $d_{\text{geo}}$ obtida por BFS em grade reduzida ($0{,}20\text{ m}$/célula). A distância pelo caminho livre faz o robô concluir cada cômodo antes de cruzar portas. Ao alcançar uma estação com $\ge 45$ células não vistas ao redor, o robô gira no lugar (\texttt{PATROL\_SCANNING}) no sentido de maior área pendente. A máscara reinicia para nova rodada (\texttt{sweep\_round}) ao atingir $92\%$ de cobertura \emph{ou} quando nenhuma estação restante mantém ganho útil ($\ge 120$ células).
+
+\section{Validação Experimental e Resultados}\label{sec:resultados}
+
+\subsection{Precisão da Percepção e Rejeição de Falsos Positivos}
+
+A suíte automatizada de testes (Tabela~\ref{tab:pacotes}) validou cada módulo fora do simulador. Na percepção, a projeção em $Z_{\text{alvo}}=0{,}025\text{ m}$ manteve erro menor que $1\text{ mm}$ em toda a faixa útil, enquanto a projeção em $Z=0$ confirmou o desvio de~\eqref{eq:z_bias} ($+18{,}98\text{ cm}$ a $0{,}90\text{ m}$ e $+11{,}02\text{ cm}$ a $0{,}55\text{ m}$). Contra a textura real \texttt{bricks.png} ($640\times 480\text{ px}$), a recalibração HSV reduziu pixels ativos de $23{,}55\%$ para $0{,}14\%$, obtendo \textbf{zero falsos positivos} (mesmo resultado em recortes da lixeira verde-escura), e a fusão Câmera--LiDAR rejeitou $100\%$ das projeções sobre paredes.
+
+\subsection{Malha Fechada Acoplada (Visão e Controle Fino)}
+
+Avaliou-se a integração entre \texttt{PartDetector} e \texttt{ApproachStateMachine} em $10$ simulações fechadas (passo de $5\text{ ms}$, renderização projetiva 3D sintética e taxas de câmera de $30$ e $10\text{ Hz}$), além de um cenário com \texttt{HOLDING} de $2$ quadros (Tabela~\ref{tab:acoplado} e Fig.~\ref{fig:controle_acoplado}).
+
+\begin{table}[htbp]
+\centering
+\caption{Resultados dos 10 Cenários Acoplados Visão--Controle ($30$ e $10\text{ Hz}$)}
+\label{tab:acoplado}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+\textbf{Cenário}$^{\mathrm{a}}$ & \textbf{Taxa} & \textbf{$e_x$} & \textbf{$|e_y|$} & \textbf{$d_{3\mathrm{D}}$} & \textbf{$x_{\min}$} \\
+ & \textbf{(Hz)} & \textbf{(mm)} & \textbf{(mm)} & \textbf{(cm)} & \textbf{(m)} \\
+\hline
+Cubo $0^\circ$ & 30 & $+7{,}95$ & $0{,}19$ & 2,69 & 0,1909 \\
+\hline
+Cubo $45^\circ$ & 30 & $+6{,}22$ & $0{,}21$ & 2,52 & 0,1892 \\
+\hline
+Desalinh. & 30 & $+7{,}59$ & $2{,}25$ & 2,66 & 0,1906 \\
+\hline
+Cilindro & 30 & $+5{,}75$ & $0{,}20$ & 2,48 & 0,1888 \\
+\hline
+Recuo & 30 & $+7{,}39$ & $2{,}26$ & 2,64 & 0,1904 \\
+\hline
+Faixa (5 cen.) & 10 & $5{,}18$--$7{,}80$ & $0{,}18$--$2{,}31$ & 2,42--2,67 & $\ge$0,1882 \\
+\hline
+\multicolumn{6}{p{7.6cm}}{$^{\mathrm{a}}$10/10 em \texttt{SUCCEEDED}, trava entre $0{,}258$ e $0{,}262\text{ m}$, folga $x_{\min}>0{,}167\text{ m}$ e erro do filtro \texttt{odom} entre $2{,}07$ e $7{,}47\text{ mm}$.}
+\end{tabular}
+\end{table}
+
+Todos os cenários convergiram sem choque mecânico: a menor aproximação ($x_{\min}=0{,}1882\text{ m}$) preservou folga superior a $2{,}1\text{ cm}$ além do limite de contato ($0{,}167\text{ m}$), e a distância 3D final ($2{,}42$ a $2{,}69\text{ cm}$) ficou abaixo de $3{,}0\text{ cm}$, mantendo desempenho estável mesmo com a câmera reduzida para $10\text{ Hz}$.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.90\columnwidth]{fig4_controle_acoplado.png}
+\caption{Evolução de $x$ na malha acoplada ($30\text{ Hz}$), destacando o recuo \texttt{BACKOFF}, a trava em $x_{\mathrm{lock}}=0{,}260\,\mathrm{m}$ e a convergência a $x_{\mathrm{target}}=0{,}183\,\mathrm{m}$ sem contato rígido.}
+\label{fig:controle_acoplado}
+\end{figure}
+
+\subsection{Exploração NBV no Mapa Real e Execução Integrada no Gazebo~11}
+
+Sobre o mapa real \texttt{collector\_house\_map.pgm} e \texttt{keepout\_mask.pgm}, o \texttt{VisualCoverageExplorer} identificou $59\,648$ células livres, $19\,653$ navegáveis e $33\,642$ inspecionáveis ($84{,}11\text{ m}^2$), gerando $31$ estações em $54{,}9\text{ ms}$ (Fig.~\ref{fig:mapa_nbv}). Em uma rodada completa ($80{,}95\text{ m}$ euclidianos), atingiu $84{,}34\%$ de cobertura antes do reinício por falta de estações com ganho útil, avistando as $7$ peças ($100\%$) sem rotas fixas, com seleção média em $0{,}96\text{ ms}$ (máximo $1{,}23\text{ ms}$). Todos os pontos de reserva, a pré-entrada e as $9$ vagas recaíram em células livres (\texttt{pixel=254}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.88\columnwidth]{fig5_mapa_nbv.png}
+\caption{Mapa SLAM real ($299\times 210$), núcleo letal do \texttt{KeepoutFilter}, cobertura visual ($84{,}3\%$) e $31$ estações NBV cobrindo as $7$ peças.}
+\label{fig:mapa_nbv}
+\end{figure}
+
+Na execução integrada no Gazebo Classic~11 com Nav2 e AMCL (\texttt{full\_mission.launch.py}, Fig.~\ref{fig:simulacao}), o sistema percorreu todos os cinco estados da FSM em $117$ transições contínuas sem travamentos. Na primeira rodada NBV ($82\%$ de cobertura), concluiu $6$ ciclos completos de coleta e depósito ordenado na \texttt{storage\_zone}, sem quedas (\texttt{drops=0}) nem bloqueios frontais (\texttt{front\_obstacle=0}).
+
+Os erros finais em \texttt{/approach\_controller/\allowbreak debug\_error} nas seis coletas ficaram entre $0{,}49$ e $0{,}59\text{ cm}$ (média $0{,}54\text{ cm}$, $|e_y|=0{,}00\text{ cm}$, $\alpha=0{,}0^\circ$). Essa métrica mede o erro planar em relação ao ponto alvo $x_{\text{target}}=0{,}183\text{ m}$, enquanto $d_{3\text{D}}$ na Tabela~\ref{tab:acoplado} soma a folga intencional de $1{,}8\text{ cm}$ até o ponto de sucção --- confirmando consistência entre os testes acoplados e o simulador. As capturas de TF2 (\texttt{view\_frames}, com \texttt{part\_frame}) e do grafo de nós (\texttt{rqt\_graph}) confirmaram a separação modular prevista.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.98\columnwidth]{fig6_simulacao.png}
+\caption{Evidências da execução integrada: (a) câmera e máscara HSV mostrando a auto-oclusão parcial da ventosa sob a peça; (b) RViz2 com \texttt{GlobalCostmap}, \texttt{KeepoutFilter} pré-inflado (magenta), cobertura NBV e rota até a baia; (c) depósito na \texttt{storage\_zone} no Gazebo~11.}
+\label{fig:simulacao}
+\end{figure}
+
+\subsection{Requisitos de Infraestrutura e Limitações}
+
+A execução simultânea de Gazebo, Nav2, AMCL e visão mostrou três requisitos práticos para o ROS~2 e a camada de comunicação DDS (\emph{Data Distribution Service}): (i)~\texttt{tf2 >= 0.25.24} para eliminar um travamento por espera mútua no \texttt{local\_costmap}; (ii)~no CycloneDDS local, \emph{multicast} ativo em \texttt{lo} e \texttt{net.core.rmem\_max} em $25\text{ MB}$ para receber quadros RGB de $921\text{ KB}$ sem travar \texttt{/scan}; e (iii)~\texttt{PYTHONNOUSERSITE=1} para evitar conflitos binários entre \texttt{cv\_bridge} e \texttt{numpy}. Como limitações atuais, a câmera única assume piso plano, peças de altura fixa ($5\text{ cm}$) e cores saturadas; a margem pré-inflada do \texttt{KeepoutFilter} excede a área física das mesas na sala sudeste, bloqueando o acesso pelo lado oposto e reduzindo a visibilidade nessa borda; e os testes restringem-se à simulação.
+
+\section{Conclusão e Trabalhos Futuros}\label{sec:conclusao}
+
+Este trabalho demonstrou a viabilidade de patrulha autônoma, detecção visual e coleta organizada de peças com um robô diferencial dotado apenas de ventosa frontal fixa em ROS~2 Humble e Gazebo~11. A arquitetura modular, o LiDAR elevado, o \texttt{KeepoutFilter} para móveis baixos, a projeção na altura média com filtro a laser, a trava em \texttt{odom} contra auto-oclusão e a exploração NBV geodésica atuaram de modo complementar, garantindo operação contínua sem colisões, falsos positivos ou travamentos.
+
+Como trabalhos futuros, pretende-se testar espaços de cor menos sensíveis à luz variável (como o espaço CIELAB, que separa luminosidade e cor), usar câmeras com profundidade (RGB-D, \emph{Red, Green, Blue -- Depth}) para dispensar a hipótese de altura fixa, avaliar detectores neurais leves como YOLO (\emph{You Only Look Once}), incorporar um manipulador com compartimento embarcado para transportar múltiplas peças por viagem e validar o sistema em um robô físico real.
+
+\begin{thebibliography}{00}
+\bibitem{b1} S. Macenski, T. Foote, B. Gerkey, C. Lalancette, and W. Woodall, ``Robot Operating System 2: Design, architecture, and uses in the wild,'' \textit{Science Robotics}, vol. 7, no. 66, p. eabm6074, May 2022.
+\bibitem{b2} N. Koenig and A. Howard, ``Design and use paradigms for Gazebo, an open-source multi-robot simulator,'' in \textit{Proc. IEEE/RSJ Int. Conf. Intelligent Robots and Systems (IROS)}, Sendai, Japan, Sep./Oct. 2004, pp. 2149--2154.
+\bibitem{b3} S. Macenski, F. Mart\'{\i}n, R. White, and J. Gin\'{e}s Clavero, ``The Marathon 2: A Navigation System,'' in \textit{Proc. IEEE/RSJ Int. Conf. Intelligent Robots and Systems (IROS)}, Las Vegas, NV, USA, Oct. 2020, pp. 2718--2725.
+\bibitem{b4} S. Macenski and I. Jambre\v{c}i\'{c}, ``SLAM Toolbox: SLAM for the dynamic world,'' \textit{Journal of Open Source Software}, vol. 6, no. 61, p. 2783, May 2021.
+\bibitem{b5} S. Thrun, W. Burgard, and D. Fox, \textit{Probabilistic Robotics}. Cambridge, MA, USA: MIT Press, 2005.
+\bibitem{b6} G. Bradski, ``The OpenCV Library,'' \textit{Dr. Dobb's Journal of Software Tools}, vol. 25, no. 11, pp. 120--123, Nov. 2000.
+\end{thebibliography}
+
+\end{document}
