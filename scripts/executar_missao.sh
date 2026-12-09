@@ -230,7 +230,8 @@ cleanup() {
   done
 
   if [[ -n "${LAUNCH_PID}" ]] && kill -0 "${LAUNCH_PID}" 2>/dev/null; then
-    kill -INT "${LAUNCH_PID}" 2>/dev/null || true
+    # Processos em background em bash não-interativo ignoram SIGINT (POSIX); SIGTERM dispara shutdown gracioso no ros2 launch
+    kill -TERM "${LAUNCH_PID}" 2>/dev/null || true
     for _ in $(seq 1 16); do
       if ! kill -0 "${LAUNCH_PID}" 2>/dev/null; then
         break
@@ -238,7 +239,7 @@ cleanup() {
       sleep 0.5
     done
     if kill -0 "${LAUNCH_PID}" 2>/dev/null; then
-      kill -TERM "${LAUNCH_PID}" 2>/dev/null || true
+      kill -KILL "${LAUNCH_PID}" 2>/dev/null || true
       sleep 1
     fi
   fi
@@ -303,10 +304,10 @@ main() {
     tail -F "${launch_log}" 2>/dev/null &
     TAIL_PID=$!
 
-    ros2 topic echo /approach_controller/debug_error >"${err_log}" 2>/dev/null &
+    PYTHONUNBUFFERED=1 ros2 topic echo /approach_controller/debug_error geometry_msgs/msg/Vector3Stamped >"${err_log}" 2>/dev/null &
     ERR_ECHO_PID=$!
 
-    ros2 topic echo /mission/status >"${status_log}" 2>/dev/null &
+    PYTHONUNBUFFERED=1 ros2 topic echo /mission/status std_msgs/msg/String >"${status_log}" 2>/dev/null &
     STATUS_ECHO_PID=$!
   else
     log_info "Iniciando full_mission.launch.py (${launch_args[*]}) com RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION}..."

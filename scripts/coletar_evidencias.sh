@@ -362,7 +362,8 @@ cleanup_run() {
   done
 
   if [[ -n "${LAUNCH_PID}" ]] && kill -0 "${LAUNCH_PID}" 2>/dev/null; then
-    kill -INT "${LAUNCH_PID}" 2>/dev/null || true
+    # Processos em background em bash não-interativo ignoram SIGINT (POSIX); SIGTERM dispara shutdown gracioso no ros2 launch
+    kill -TERM "${LAUNCH_PID}" 2>/dev/null || true
     # Aguarda encerramento gracioso do ros2 launch por até 8s
     for _ in $(seq 1 16); do
       if ! kill -0 "${LAUNCH_PID}" 2>/dev/null; then
@@ -371,7 +372,7 @@ cleanup_run() {
       sleep 0.5
     done
     if kill -0 "${LAUNCH_PID}" 2>/dev/null; then
-      kill -TERM "${LAUNCH_PID}" 2>/dev/null || true
+      kill -KILL "${LAUNCH_PID}" 2>/dev/null || true
       sleep 1
     fi
   fi
@@ -437,10 +438,10 @@ run_simulation() {
   fi
 
   log_info "Etapa 2 — Gravando /approach_controller/debug_error e /mission/status..."
-  ros2 topic echo /approach_controller/debug_error >"${err_log}" 2>/dev/null &
+  PYTHONUNBUFFERED=1 ros2 topic echo /approach_controller/debug_error geometry_msgs/msg/Vector3Stamped >"${err_log}" 2>/dev/null &
   ERR_ECHO_PID=$!
 
-  ros2 topic echo /mission/status >"${status_log}" 2>/dev/null &
+  PYTHONUNBUFFERED=1 ros2 topic echo /mission/status std_msgs/msg/String >"${status_log}" 2>/dev/null &
   STATUS_ECHO_PID=$!
 
   if [[ "${VERBOSE_LAUNCH}" == true ]]; then
@@ -488,7 +489,12 @@ run_simulation() {
           cur_collected="${BASH_REMATCH[1]}"
           if (( cur_collected >= AUTO_STOP_COLLECTED )); then
             log_ok "Critério --auto-stop atingido (collected=${cur_collected} e retorno a PATRULHA). Encerrando..."
-            kill -INT "${LAUNCH_PID}" 2>/dev/null || true
+            kill -TERM "${LAUNCH_PID}" 2>/dev/null || true
+            for _ in $(seq 1 20); do
+              kill -0 "${LAUNCH_PID}" 2>/dev/null || break
+              sleep 0.5
+            done
+            kill -KILL "${LAUNCH_PID}" 2>/dev/null || true
             break
           fi
         fi
@@ -496,7 +502,12 @@ run_simulation() {
 
       if (( TIMEOUT_SEC > 0 && elapsed >= TIMEOUT_SEC )); then
         log_warn "Tempo limite (--timeout ${TIMEOUT_SEC}s) atingido. Encerrando simulação..."
-        kill -INT "${LAUNCH_PID}" 2>/dev/null || true
+        kill -TERM "${LAUNCH_PID}" 2>/dev/null || true
+        for _ in $(seq 1 20); do
+          kill -0 "${LAUNCH_PID}" 2>/dev/null || break
+          sleep 0.5
+        done
+        kill -KILL "${LAUNCH_PID}" 2>/dev/null || true
         break
       fi
 
